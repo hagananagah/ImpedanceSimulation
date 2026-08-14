@@ -18,7 +18,7 @@ from matplotlib.backends.backend_tkagg import (FigureCanvasTkAgg,
 from matplotlib.figure import Figure
 from matplotlib.widgets import SpanSelector
 
-from core import (CUSTOM_MODEL_KEY, DEFAULT_CIRCUIT_DIR,
+from core import (CUSTOM_MODEL_KEY, CUSTOM_MODEL_LABEL, DEFAULT_CIRCUIT_DIR,
                   PREDEFINED_MODELS, QUICK_FIT_PRESETS, CircuitNode,
                   FitConfig, FitResult, WeightSpec, fit_impedance,
                   format_result_text, load_circuit_file, load_impedance_data,
@@ -31,7 +31,7 @@ from .param_table import ParamTable
 from .text_editor import CircuitTextEditor
 
 MODEL_LABELS = ([(m.label, key) for key, m in PREDEFINED_MODELS.items()]
-                + [("Custom circuit", CUSTOM_MODEL_KEY)])
+                + [(CUSTOM_MODEL_LABEL, CUSTOM_MODEL_KEY)])
 
 
 class ImpedanceFitApp:
@@ -53,8 +53,14 @@ class ImpedanceFitApp:
         self.weight_kind_var = tk.StringVar(value="modulus")
         self.weight_base_var = tk.StringVar(value="data")
 
+        # editor lifecycle guards: programmatic loads must not count as
+        # user edits; user edits make the circuit dirty (prompt before it is
+        # replaced) and turn the model selection into "Custom circuit"
+        self._loading_circuit = False
+        self._editors_dirty = False
+        self._last_model_label = ""
+
         self._create_widgets()
-        self._set_preset_model(PREDEFINED_MODELS["classic"].key)
 
     # ------------------------------------------------------------------ layout
     def _create_widgets(self):
@@ -96,7 +102,8 @@ class ImpedanceFitApp:
             state="readonly", width=48)
         self.model_combo.pack(fill=tk.X, padx=2)
         self.model_combo.bind("<<ComboboxSelected>>", self.on_model_change)
-        self.model_combo.current(0)
+        # intentionally left empty at startup: choosing a model loads its
+        # circuit into the editors
 
         # 3. fit settings
         opt_frame = ttk.LabelFrame(sidebar, text="3. Fit settings", padding=4)
@@ -139,13 +146,17 @@ class ImpedanceFitApp:
 
         self.text_frame = ttk.Frame(left_notebook)
         left_notebook.add(self.text_frame, text="Text circuit editor")
-        self.text_editor = CircuitTextEditor(self.text_frame)
+        self._loading_circuit = True  # editor constructors bump versions
+        self.text_editor = CircuitTextEditor(
+            self.text_frame, on_update_callback=self._on_editor_changed)
         self.text_editor.pack(fill=tk.BOTH, expand=True)
 
         self.graph_frame = ttk.Frame(left_notebook)
         left_notebook.add(self.graph_frame, text="Graphical circuit editor")
-        self.graph_editor = GraphicalCircuitEditor(self.graph_frame)
+        self.graph_editor = GraphicalCircuitEditor(
+            self.graph_frame, on_update_callback=self._on_editor_changed)
         self.graph_editor.pack(fill=tk.BOTH, expand=True)
+        self._loading_circuit = False
 
         self._prev_tab = str(self.preset_frame)
         self._synced = {"text": self.text_editor.version,
@@ -279,12 +290,12 @@ class ImpedanceFitApp:
         return self.data_sets[self.current_data_name]
 
     # ---------------------------------------------------------- model selection
-    def _selected_model_key(self) -> str:
+    def _selected_model_key(self) -> Optional[str]:
         label = self.model_combo.get()
         for lab, key in MODEL_LABELS:
             if lab == label:
                 return key
-        return CUSTOM_MODEL_KEY
+        return None
 
     def _set_preset_model(self, key):
         model = PREDEFINED_MODELS[key]
@@ -295,13 +306,42 @@ class ImpedanceFitApp:
         self.preset_table.set_rows(rows, preserve=False)
 
     def on_model_change(self, _event=None):
-        if self._selected_model_key() == CUSTOM_MODEL_KEY:
-            current = self.left_notebook.select()
-            if current == str(self.preset_frame):
+        key = self._selected_model_key()
+        if key is None:
+            return
+        if key == CUSTOM_MODEL_KEY:
+            self._last_model_label = CUSTOM_MODEL_LABEL
+            if self.left_notebook.select() == str(self.preset_frame):
                 self.left_notebook.select(self.text_frame)
-        else:
-            self.left_notebook.select(self.preset_frame)
-            self._set_preset_model(self._selected_model_key())
+            return
+        model = PREDEFINED_MODELS[key]
+        # selecting a circuit replaces the editors' content; offer to save
+        # a modified one first
+        if not self._confirm_discard_editors():
+            self.model_combo.set(self._last_model_label)  # revert selection
+            return
+        self._set_preset_model(key)
+        path = DEFAULT_CIRCUIT_DIR / f"{key}.ckt"
+        try:
+            payload = read_circuit_payload(path)
+            node, state = load_circuit_file(path)
+        except Exception as exc:
+            messagebox.showerror("Error",
+                                 f"Failed to load model circuit {path}:\n{exc}")
+            return
+        self._last_model_label = model.label
+        self._load_circuit_into_editors(payload, node, state)
+
+    def _on_editor_changed(self):
+        """Callback from both circuit editors on any mutation."""
+        if self._loading_circuit:
+            return
+        self._editors_dirty = True
+        # a hand-edited circuit is a custom circuit; make fitting use it
+        key = self._selected_model_key()
+        if key is not None and key != CUSTOM_MODEL_KEY:
+            self.model_combo.set(CUSTOM_MODEL_LABEL)
+            self._last_model_label = CUSTOM_MODEL_LABEL
 
     def on_tab_changed(self, _event):
         """Two-way sync between the text and graphical circuit editors.
@@ -322,24 +362,63 @@ class ImpedanceFitApp:
 
     def _mirror_editors(self, source):
         """Copy the circuit of one custom-circuit editor into the other."""
-        if source is self.graph_editor:
-            try:
-                node, state = self.graph_editor.get_circuit()
-            except ValueError as exc:
-                self.status_label.config(
-                    text=f"Graphical editor not synced: {exc}")
-                return
-            # deep copy so the two editors never share element objects;
-            # simplified() drops the wrapper nodes from netlist reduction
-            self.text_editor.set_circuit(
-                CircuitNode.from_dict(node.simplified().to_dict()), state)
-        else:
-            node, state = self.text_editor.get_circuit()
-            if node.is_empty:
-                return
-            self.graph_editor.set_circuit(node, state)
-        self._synced["text"] = self.text_editor.version
-        self._synced["graph"] = self.graph_editor.version
+        self._loading_circuit = True  # programmatic sync is not a user edit
+        try:
+            if source is self.graph_editor:
+                try:
+                    node, state = self.graph_editor.get_circuit()
+                except ValueError as exc:
+                    self.status_label.config(
+                        text=f"Graphical editor not synced: {exc}")
+                    return
+                # deep copy so the two editors never share element objects;
+                # simplified() drops the wrapper nodes from netlist reduction
+                self.text_editor.set_circuit(
+                    CircuitNode.from_dict(node.simplified().to_dict()), state)
+            else:
+                node, state = self.text_editor.get_circuit()
+                if node.is_empty:
+                    return
+                self.graph_editor.set_circuit(node, state)
+            self._synced["text"] = self.text_editor.version
+            self._synced["graph"] = self.graph_editor.version
+        finally:
+            self._loading_circuit = False
+
+    def _load_circuit_into_editors(self, payload, node, state):
+        """Show a circuit in both editors and raise the graphical tab."""
+        self._loading_circuit = True
+        try:
+            if "layout" in payload:
+                self.graph_editor.load_layout(payload)
+            else:
+                # no canvas layout: auto-place and auto-wire the tree
+                self.graph_editor.set_circuit(node, state)
+            self._mirror_editors(self.graph_editor)
+        finally:
+            self._loading_circuit = False
+        self._editors_dirty = False
+        self._prev_tab = str(self.graph_frame)
+        self.left_notebook.select(self.graph_frame)
+
+    def _confirm_discard_editors(self) -> bool:
+        """When the user modified the circuit in an editor, offer to save it
+        before it is replaced.  Returns False when the action is cancelled."""
+        if not self._editors_dirty:
+            return True
+        current = self._editor_with_content()
+        if current is None:
+            return True
+        choice = messagebox.askyesnocancel(
+            "Unsaved circuit",
+            "The circuit editor contains a modified circuit.\n\n"
+            "Save it before replacing it?\n"
+            "(Yes: save first - No: discard - Cancel: keep editing)")
+        if choice is None:
+            return False
+        if choice:
+            return self._save_circuit_to_file(current)
+        return True
 
     def _current_editor(self):
         tab = self.left_notebook.select()
@@ -354,7 +433,10 @@ class ImpedanceFitApp:
 
         Raises ValueError with a user-readable message on problems.
         """
-        if self._selected_model_key() == CUSTOM_MODEL_KEY:
+        key = self._selected_model_key()
+        if key is None:
+            raise ValueError("Select a circuit model first (section 2).")
+        if key == CUSTOM_MODEL_KEY:
             editor = self._current_editor()
             if editor is None:
                 raise ValueError("Switch to the text or graphical circuit "
@@ -371,7 +453,7 @@ class ImpedanceFitApp:
                 return _node.impedance(f, dict(zip(_names, params)))
 
             return model_func, names, units, state
-        model = PREDEFINED_MODELS[self._selected_model_key()]
+        model = PREDEFINED_MODELS[key]
         return (model.func, list(model.param_names), list(model.units),
                 self.preset_table.get_state())
 
@@ -479,7 +561,7 @@ class ImpedanceFitApp:
 
     def _current_units(self):
         key = self._selected_model_key()
-        if key == CUSTOM_MODEL_KEY:
+        if key in (None, CUSTOM_MODEL_KEY):
             try:
                 node, _ = self._current_editor().get_circuit()
                 return [row[3] for row in node.parameter_table()]
@@ -540,6 +622,7 @@ class ImpedanceFitApp:
                       if isinstance(editor, GraphicalCircuitEditor) else None)
             save_circuit_file(filepath, node, state, layout=layout)
             messagebox.showinfo("Success", f"Circuit saved to:\n{filepath}")
+            self._editors_dirty = False
             return True
         except Exception as exc:
             messagebox.showerror("Error", f"Save failed:\n{exc}")
@@ -568,18 +651,8 @@ class ImpedanceFitApp:
         is mirrored into the text editor, and the graphical tab is raised so
         the circuit is immediately visible.
         """
-        current = self._editor_with_content()
-        if current is not None:
-            choice = messagebox.askyesnocancel(
-                "Unsaved circuit",
-                "The circuit editor already contains a circuit.\n\n"
-                "Save it before loading another one?\n"
-                "(Yes: save, then load - No: discard and load - "
-                "Cancel: keep editing)")
-            if choice is None:
-                return
-            if choice and not self._save_circuit_to_file(current):
-                return  # save cancelled or failed; keep the old circuit
+        if not self._confirm_discard_editors():
+            return
         filepath = filedialog.askopenfilename(
             title="Load circuit file",
             initialdir=DEFAULT_CIRCUIT_DIR,
@@ -590,18 +663,11 @@ class ImpedanceFitApp:
         try:
             payload = read_circuit_payload(filepath)
             node, state = load_circuit_file(filepath)
-            if "layout" in payload:
-                self.graph_editor.load_layout(payload)
-            else:
-                self.graph_editor.set_circuit(node, state)
-            self._mirror_editors(self.graph_editor)
+            self._load_circuit_into_editors(payload, node, state)
             # a loaded circuit file is a custom circuit; reflect that in the
             # model selection so fitting uses it
-            custom_label = next(label for label, key in MODEL_LABELS
-                                if key == CUSTOM_MODEL_KEY)
-            self.model_combo.set(custom_label)
-            self._prev_tab = str(self.graph_frame)
-            self.left_notebook.select(self.graph_frame)
+            self.model_combo.set(CUSTOM_MODEL_LABEL)
+            self._last_model_label = CUSTOM_MODEL_LABEL
             messagebox.showinfo("Success", "Circuit loaded.")
         except Exception as exc:
             messagebox.showerror("Error", f"Load failed:\n{exc}")

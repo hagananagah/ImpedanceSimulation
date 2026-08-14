@@ -82,13 +82,19 @@ to initial values / export result (YAML) or fit curve (txt) / residual plot
 / circuit save / circuit load / region pre-fit / simulate). Fit results
 appear in a compact strip below the plot.
 
+**Circuit model** starts empty; choosing one of the predefined models loads
+its circuit (from `src/circuit/<model>.ckt`) into the circuit editors and
+shows it in the graphical editor.  Editing the circuit in an editor turns
+the model into "Custom circuit", so fitting always uses what you see; if
+you then pick another model or load a circuit file, you are first asked
+whether to save the modified circuit.
+
 **Load circuit** opens a `.ckt` file directly into the graphical editor
 (restoring the saved canvas layout when present, otherwise auto-placed and
 auto-wired), mirrors it into the text editor and raises the graphical tab,
-so the circuit is immediately visible; if an editor already holds a
-circuit, you are first asked whether to save it. Circuits saved from the
-graphical editor keep the canvas layout. Drag a frequency range on the Bode
-plot for a region pre-fit with small preset circuits.
+so the circuit is immediately visible. Circuits saved from the graphical
+editor keep the canvas layout. Drag a frequency range on the Bode plot for
+a region pre-fit with small preset circuits.
 
 The **text and graphical circuit editors stay in sync**: switching between
 their tabs copies the circuit over (text -> graphical is auto-placed and
@@ -100,6 +106,7 @@ Graphical editor interactions:
 - **wire**: click a red terminal dot, then click the second terminal
   (a dashed preview follows the cursor; `Esc` cancels);
 - **move**: drag an element body or a port ring;
+- **pan**: drag an empty canvas area to move the whole view;
 - **rename**: double-click an element or port;
 - **delete**: click an element, port or wire to select it, then
   "Delete selected".

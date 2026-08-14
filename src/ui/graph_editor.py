@@ -41,6 +41,7 @@ PORT_TERMINAL_R = 5
 
 HINT_TEXT = ("Wire: click two red terminals (Esc cancels).  "
              "Move: drag element body / port ring.  "
+             "Pan: drag empty area.  "
              "Rename: double-click.  Delete: select, then button.")
 
 
@@ -225,6 +226,7 @@ class GraphicalCircuitEditor(tk.Frame):
         self.drag_origin = None
         self.connect_start = None  # terminal label of the pending wire start
         self._temp_line = None     # rubber-band preview while wiring
+        self._panning = False      # dragging empty canvas area pans the view
 
         self._create_widgets()
         self.canvas.bind("<Button-1>", self.on_canvas_click)
@@ -254,17 +256,7 @@ class GraphicalCircuitEditor(tk.Frame):
         canvas_frame.pack(expand=True, fill=tk.BOTH)
         self.canvas = tk.Canvas(canvas_frame, bg="white",
                                 width=380, height=220)
-        xsb = ttk.Scrollbar(canvas_frame, orient=tk.HORIZONTAL,
-                            command=self.canvas.xview)
-        ysb = ttk.Scrollbar(canvas_frame, orient=tk.VERTICAL,
-                            command=self.canvas.yview)
-        self.canvas.configure(xscrollcommand=xsb.set,
-                              yscrollcommand=ysb.set)
-        self.canvas.grid(row=0, column=0, sticky=(tk.N, tk.S, tk.E, tk.W))
-        ysb.grid(row=0, column=1, sticky=(tk.N, tk.S))
-        xsb.grid(row=1, column=0, sticky=(tk.W, tk.E))
-        canvas_frame.rowconfigure(0, weight=1)
-        canvas_frame.columnconfigure(0, weight=1)
+        self.canvas.pack(expand=True, fill=tk.BOTH)
 
         toolbar = ttk.Frame(right_frame)
         toolbar.pack(fill=tk.X)
@@ -375,24 +367,25 @@ class GraphicalCircuitEditor(tk.Frame):
         if self.connect_start is not None:
             self._reset_connect()
             return
-        items = self.canvas.find_closest(event.x, event.y, halo=5)
-        if not items:
-            self.deselect_all()
-            return
-        item = items[0]
-        tags = self.canvas.gettags(item)
-        for wire in self.wires:
-            if wire.line_id == item:
-                self._select_wire(wire)
-                return
-        for tag in tags:
-            if tag in self.elements:
-                self._select(self.elements[tag])
-                return
-            if tag in self.ports:
-                self._select(self.ports[tag])
-                return
+        hits = self.canvas.find_overlapping(event.x - 4, event.y - 4,
+                                            event.x + 4, event.y + 4)
+        for item in reversed(hits):  # topmost first
+            tags = self.canvas.gettags(item)
+            for tag in tags:
+                if tag in self.elements:
+                    self._select(self.elements[tag])
+                    return
+                if tag in self.ports:
+                    self._select(self.ports[tag])
+                    return
+            for wire in self.wires:
+                if wire.line_id == item:
+                    self._select_wire(wire)
+                    return
+        # empty area: start panning the canvas view
         self.deselect_all()
+        self._panning = True
+        self.canvas.scan_mark(event.x, event.y)
 
     def _select(self, obj):
         self.deselect_all()
@@ -422,6 +415,9 @@ class GraphicalCircuitEditor(tk.Frame):
         self.drag_origin = None
 
     def on_canvas_drag(self, event):
+        if self._panning:
+            self.canvas.scan_dragto(event.x, event.y, gain=1)
+            return
         if self.connect_start is not None or self.selected_obj is None:
             return
         if self.drag_start is None:
@@ -434,6 +430,7 @@ class GraphicalCircuitEditor(tk.Frame):
             wire.update_line()
 
     def on_canvas_release(self, _event):
+        self._panning = False
         self.drag_start = None
         self.drag_origin = None
 
