@@ -1,0 +1,97 @@
+{
+  "format": "impedance-circuit",
+  "version": 1,
+  "circuit": {
+    "children": [
+      {
+        "kind": "element",
+        "name": "R_s",
+        "type": "R"
+      },
+      {
+        "children": [
+          {
+            "kind": "element",
+            "name": "R_ct",
+            "type": "R"
+          },
+          {
+            "kind": "element",
+            "name": "Q_g",
+            "type": "Q"
+          }
+        ],
+        "connections": [
+          "parallel"
+        ],
+        "kind": "node"
+      },
+      {
+        "children": [
+          {
+            "kind": "element",
+            "name": "R_rec",
+            "type": "R"
+          },
+          {
+            "kind": "element",
+            "name": "Q_mu",
+            "type": "Q"
+          }
+        ],
+        "connections": [
+          "parallel"
+        ],
+        "kind": "node"
+      }
+    ],
+    "connections": [
+      "series",
+      "series"
+    ]
+  },
+  "parameters": {
+    "R_s_R": {
+      "value": 31.201,
+      "lower": 0.0,
+      "upper": 1000000000000000.0,
+      "fixed": false
+    },
+    "R_ct_R": {
+      "value": 359.49,
+      "lower": 0.0,
+      "upper": 1000000000000000.0,
+      "fixed": false
+    },
+    "Q_g_Q": {
+      "value": 2.2608e-08,
+      "lower": 1e-20,
+      "upper": 0.1,
+      "fixed": false
+    },
+    "Q_g_n": {
+      "value": 0.93709,
+      "lower": 0.5,
+      "upper": 1.0,
+      "fixed": false
+    },
+    "R_rec_R": {
+      "value": 1017.1,
+      "lower": 0.0,
+      "upper": 1000000000000000.0,
+      "fixed": false
+    },
+    "Q_mu_Q": {
+      "value": 4.1447e-05,
+      "lower": 1e-20,
+      "upper": 0.1,
+      "fixed": false
+    },
+    "Q_mu_n": {
+      "value": 0.79127,
+      "lower": 0.5,
+      "upper": 1.0,
+      "fixed": false
+    }
+  }
+}
