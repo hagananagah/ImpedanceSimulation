@@ -1,4 +1,6 @@
+dataset/
+old/
+tmp/
 __pycache__/
 *.pyc
-tmp/
 build/
