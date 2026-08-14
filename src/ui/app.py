@@ -58,65 +58,77 @@ class ImpedanceFitApp:
 
     # ------------------------------------------------------------------ layout
     def _create_widgets(self):
-        main_frame = ttk.Frame(self.root, padding=8)
-        main_frame.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(0, weight=1)
 
-        # ---- top setup strip: data files, model and fit settings on one row
-        setup = ttk.Frame(main_frame)
-        setup.grid(row=0, column=0, columnspan=2, sticky=(tk.W, tk.E),
-                   pady=(0, 5))
+        # ---- left sidebar: all controls; right: plot is the main body
+        sidebar = ttk.Frame(self.root, width=470, padding=6)
+        sidebar.pack(side=tk.LEFT, fill=tk.Y)
+        sidebar.pack_propagate(False)
+
+        right = ttk.Frame(self.root, padding=(0, 6, 6, 6))
+        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         # 1. data files
-        file_frame = ttk.LabelFrame(setup, text="1. Data files", padding=4)
-        file_frame.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
-        ttk.Button(file_frame, text="Load",
+        file_frame = ttk.LabelFrame(sidebar, text="1. Data files", padding=4)
+        file_frame.pack(fill=tk.X, pady=(0, 4))
+        row = ttk.Frame(file_frame)
+        row.pack(fill=tk.X)
+        ttk.Button(row, text="Load",
                    command=self.load_files).pack(side=tk.LEFT, padx=2)
-        ttk.Button(file_frame, text="Remove",
+        ttk.Button(row, text="Remove",
                    command=self.remove_current_data).pack(side=tk.LEFT, padx=2)
-        ttk.Button(file_frame, text="Clear",
+        ttk.Button(row, text="Clear",
                    command=self.clear_all_data).pack(side=tk.LEFT, padx=2)
         self.data_selector = ttk.Combobox(file_frame, values=[],
-                                          state="readonly", width=16)
-        self.data_selector.pack(side=tk.LEFT, padx=4)
+                                          state="readonly", width=20)
+        self.data_selector.pack(fill=tk.X, padx=2, pady=2)
         self.data_selector.bind("<<ComboboxSelected>>", self.on_data_selected)
         self.file_label = ttk.Label(file_frame, text="No data loaded")
-        self.file_label.pack(side=tk.LEFT, padx=4)
+        self.file_label.pack(anchor=tk.W, padx=2)
 
         # 2. model selection
-        model_frame = ttk.LabelFrame(setup, text="2. Circuit model", padding=4)
-        model_frame.pack(side=tk.LEFT, padx=(0, 5))
+        model_frame = ttk.LabelFrame(sidebar, text="2. Circuit model",
+                                     padding=4)
+        model_frame.pack(fill=tk.X, pady=(0, 4))
         self.model_combo = ttk.Combobox(
             model_frame, values=[label for label, _ in MODEL_LABELS],
-            state="readonly", width=40)
-        self.model_combo.pack(side=tk.LEFT, padx=2)
+            state="readonly", width=48)
+        self.model_combo.pack(fill=tk.X, padx=2)
         self.model_combo.bind("<<ComboboxSelected>>", self.on_model_change)
         self.model_combo.current(0)
 
         # 3. fit settings
-        opt_frame = ttk.LabelFrame(setup, text="3. Fit settings", padding=4)
-        opt_frame.pack(side=tk.LEFT)
-        ttk.Label(opt_frame, text="Max iter:").pack(side=tk.LEFT)
+        opt_frame = ttk.LabelFrame(sidebar, text="3. Fit settings", padding=4)
+        opt_frame.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(opt_frame, text="Max iter:").grid(row=0, column=0,
+                                                    sticky=tk.W)
         ttk.Entry(opt_frame, textvariable=self.maxfev_var,
-                  width=8).pack(side=tk.LEFT, padx=2)
-        ttk.Label(opt_frame, text="Method:").pack(side=tk.LEFT, padx=(6, 0))
+                  width=8).grid(row=0, column=1, padx=2, sticky=tk.W)
+        ttk.Label(opt_frame, text="Method:").grid(row=0, column=2,
+                                                  sticky=tk.W)
         ttk.Combobox(opt_frame, textvariable=self.method_var,
                      values=["trf", "dogbox", "lm"], state="readonly",
-                     width=7).pack(side=tk.LEFT, padx=2)
-        ttk.Label(opt_frame, text="Weight:").pack(side=tk.LEFT, padx=(6, 0))
+                     width=7).grid(row=0, column=3, padx=2, sticky=tk.W)
+        ttk.Label(opt_frame, text="(trf/dogbox bounded, lm unbounded)",
+                  foreground="gray40").grid(row=0, column=4, sticky=tk.W)
+        ttk.Label(opt_frame, text="Weight:").grid(row=1, column=0, pady=2,
+                                                  sticky=tk.W)
         ttk.Combobox(opt_frame, textvariable=self.weight_kind_var,
                      values=["unit", "proportional", "modulus"],
-                     state="readonly", width=12).pack(side=tk.LEFT, padx=2)
-        ttk.Label(opt_frame, text="based on").pack(side=tk.LEFT)
+                     state="readonly",
+                     width=12).grid(row=1, column=1, columnspan=2, padx=2,
+                                    pady=2, sticky=tk.W)
+        ttk.Label(opt_frame, text="based on").grid(row=1, column=2,
+                                                   sticky=tk.W)
         ttk.Combobox(opt_frame, textvariable=self.weight_base_var,
                      values=["data", "model"], state="readonly",
-                     width=7).pack(side=tk.LEFT, padx=2)
+                     width=7).grid(row=1, column=3, padx=2, pady=2,
+                                   sticky=tk.W)
 
-        # ---- middle: editor notebook (left) + plot (right)
-        left_notebook = ttk.Notebook(main_frame)
-        left_notebook.grid(row=1, column=0, sticky=(tk.N, tk.W, tk.E, tk.S),
-                           padx=(0, 5))
+        # editor notebook (fills the rest of the sidebar)
+        left_notebook = ttk.Notebook(sidebar)
+        left_notebook.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
         left_notebook.bind("<<NotebookTabChanged>>", self.on_tab_changed)
         self.left_notebook = left_notebook
 
@@ -139,32 +151,28 @@ class ImpedanceFitApp:
         self._synced = {"text": self.text_editor.version,
                         "graph": self.graph_editor.version}
 
-        # action buttons below the notebook
-        btn_frame = ttk.Frame(main_frame)
-        btn_frame.grid(row=2, column=0, sticky=(tk.W, tk.E), pady=5)
-        ttk.Button(btn_frame, text="Run fit",
-                   command=self.run_fit).pack(side=tk.LEFT, padx=3)
-        ttk.Button(btn_frame, text="Apply result to initial",
-                   command=self.apply_result_to_initial).pack(side=tk.LEFT,
-                                                              padx=3)
-        ttk.Button(btn_frame, text="Export fit curve",
-                   command=self.export_results).pack(side=tk.LEFT, padx=3)
-        ttk.Button(btn_frame, text="Residual plot",
-                   command=self.show_residual_window).pack(side=tk.LEFT,
-                                                           padx=3)
-        ttk.Button(btn_frame, text="Save circuit",
-                   command=self.save_template).pack(side=tk.LEFT, padx=3)
-        ttk.Button(btn_frame, text="Load circuit",
-                   command=self.load_template).pack(side=tk.LEFT, padx=3)
-        ttk.Button(btn_frame, text="Region pre-fit",
-                   command=self.start_region_select).pack(side=tk.LEFT, padx=3)
-        ttk.Button(btn_frame, text="Simulate model",
-                   command=self.run_simulation).pack(side=tk.LEFT, padx=3)
+        # action buttons
+        btn_frame = ttk.Frame(sidebar)
+        btn_frame.pack(fill=tk.X)
+        buttons = [
+            ("Run fit", self.run_fit),
+            ("Apply result", self.apply_result_to_initial),
+            ("Export curve", self.export_results),
+            ("Residuals", self.show_residual_window),
+            ("Save circuit", self.save_template),
+            ("Load circuit", self.load_template),
+            ("Region pre-fit", self.start_region_select),
+            ("Simulate", self.run_simulation),
+        ]
+        for i, (label, cmd) in enumerate(buttons):
+            ttk.Button(btn_frame, text=label, command=cmd).grid(
+                row=i // 4, column=i % 4, padx=2, pady=2, sticky=(tk.W, tk.E))
+        for col in range(4):
+            btn_frame.columnconfigure(col, weight=1)
 
-        # 4. plot area (gets most of the space)
-        plot_frame = ttk.LabelFrame(main_frame, text="4. Plots", padding=5)
-        plot_frame.grid(row=1, column=1, rowspan=2,
-                        sticky=(tk.N, tk.W, tk.E, tk.S))
+        # ---- right side: plot (main body) + compact results strip
+        plot_frame = ttk.LabelFrame(right, text="4. Plots", padding=4)
+        plot_frame.pack(fill=tk.BOTH, expand=True)
         plot_inner = ttk.Frame(plot_frame)
         plot_inner.pack(fill=tk.BOTH, expand=True)
         self.fig = Figure(figsize=(8, 5), dpi=100)
@@ -177,10 +185,8 @@ class ImpedanceFitApp:
         self.status_label.pack(anchor=tk.W, padx=5, pady=2)
 
         # 5. results (compact strip at the bottom)
-        result_frame = ttk.LabelFrame(main_frame, text="5. Fit results",
-                                      padding=5)
-        result_frame.grid(row=3, column=0, columnspan=2,
-                          sticky=(tk.W, tk.E), pady=(5, 0))
+        result_frame = ttk.LabelFrame(right, text="5. Fit results", padding=4)
+        result_frame.pack(fill=tk.X, pady=(4, 0))
         text_frame = ttk.Frame(result_frame)
         text_frame.pack(fill=tk.BOTH, expand=True)
         self.result_text = tk.Text(text_frame, height=6, wrap=tk.WORD,
@@ -190,10 +196,6 @@ class ImpedanceFitApp:
         self.result_text.configure(yscrollcommand=scrollbar.set)
         self.result_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-
-        main_frame.columnconfigure(0, weight=2)
-        main_frame.columnconfigure(1, weight=5)
-        main_frame.rowconfigure(1, weight=1)
 
     # -------------------------------------------------------------- data pool
     def load_files(self):
@@ -538,10 +540,13 @@ class ImpedanceFitApp:
             messagebox.showerror("Error", f"Save failed:\n{exc}")
 
     def load_template(self):
-        editor = self._current_editor()
-        if editor is None:
-            messagebox.showinfo("Info", self._EDITOR_TAB_HINT)
-            return
+        """Load a circuit file and show it in the editors.
+
+        The circuit is always loaded into the graphical editor (restoring
+        the saved canvas layout when present, otherwise auto-placed and
+        auto-wired), mirrored into the text editor, and the graphical tab is
+        raised so the circuit is immediately visible.
+        """
         filepath = filedialog.askopenfilename(
             title="Load circuit file",
             initialdir=DEFAULT_CIRCUIT_DIR,
@@ -552,18 +557,18 @@ class ImpedanceFitApp:
         try:
             payload = read_circuit_payload(filepath)
             node, state = load_circuit_file(filepath)
-            if (isinstance(editor, GraphicalCircuitEditor)
-                    and "layout" in payload):
-                editor.load_layout(payload)
+            if "layout" in payload:
+                self.graph_editor.load_layout(payload)
             else:
-                # no canvas layout: auto-place and auto-wire the tree
-                editor.set_circuit(node, state)
-            self._mirror_editors(editor)
+                self.graph_editor.set_circuit(node, state)
+            self._mirror_editors(self.graph_editor)
             # a loaded circuit file is a custom circuit; reflect that in the
             # model selection so fitting uses it
             custom_label = next(label for label, key in MODEL_LABELS
                                 if key == CUSTOM_MODEL_KEY)
             self.model_combo.set(custom_label)
+            self._prev_tab = str(self.graph_frame)
+            self.left_notebook.select(self.graph_frame)
             messagebox.showinfo("Success", "Circuit loaded.")
         except Exception as exc:
             messagebox.showerror("Error", f"Load failed:\n{exc}")

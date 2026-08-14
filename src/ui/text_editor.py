@@ -40,31 +40,33 @@ class CircuitTextEditor(tk.Frame):
     # ------------------------------------------------------------------ widgets
     def _create_widgets(self):
         toolbar = ttk.Frame(self)
-        toolbar.pack(fill=tk.X, padx=5, pady=5)
+        toolbar.pack(fill=tk.X, padx=5, pady=2)
 
         ttk.Label(toolbar, text="Element:").pack(side=tk.LEFT, padx=2)
         for label, elem_type in ELEMENT_BUTTONS:
-            ttk.Button(toolbar, text=label, width=4,
+            ttk.Button(toolbar, text=label, width=3,
                        command=lambda t=elem_type: self.add_element(t)
-                       ).pack(side=tk.LEFT, padx=2)
+                       ).pack(side=tk.LEFT, padx=1)
 
-        ttk.Label(toolbar, text="Next connection:").pack(side=tk.LEFT,
-                                                         padx=(10, 2))
-        ttk.Button(toolbar, text="Series (-)",
+        toolbar2 = ttk.Frame(self)
+        toolbar2.pack(fill=tk.X, padx=5, pady=2)
+
+        ttk.Label(toolbar2, text="Next conn:").pack(side=tk.LEFT, padx=2)
+        ttk.Button(toolbar2, text="Series (-)",
                    command=lambda: self.set_pending(Connection.SERIES)
                    ).pack(side=tk.LEFT, padx=2)
-        ttk.Button(toolbar, text="Parallel (||)",
+        ttk.Button(toolbar2, text="Parallel (||)",
                    command=lambda: self.set_pending(Connection.PARALLEL)
                    ).pack(side=tk.LEFT, padx=2)
 
-        ttk.Label(toolbar, text="Group:").pack(side=tk.LEFT, padx=(10, 2))
-        ttk.Button(toolbar, text=" ( ", width=3,
-                   command=self.start_group).pack(side=tk.LEFT, padx=2)
-        ttk.Button(toolbar, text=" ) ", width=3,
-                   command=self.end_group).pack(side=tk.LEFT, padx=2)
+        ttk.Label(toolbar2, text="Group:").pack(side=tk.LEFT, padx=(8, 2))
+        ttk.Button(toolbar2, text=" ( ", width=3,
+                   command=self.start_group).pack(side=tk.LEFT, padx=1)
+        ttk.Button(toolbar2, text=" ) ", width=3,
+                   command=self.end_group).pack(side=tk.LEFT, padx=1)
 
-        ttk.Button(toolbar, text="Clear",
-                   command=self.clear_circuit).pack(side=tk.LEFT, padx=(10, 2))
+        ttk.Button(toolbar2, text="Clear",
+                   command=self.clear_circuit).pack(side=tk.LEFT, padx=(8, 2))
 
         self.display = tk.Text(self, height=4, wrap=tk.WORD,
                                font=("Courier", 10))

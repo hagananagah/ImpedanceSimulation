@@ -74,13 +74,20 @@ ignored); header lines are skipped.
 python gui.py
 ```
 
-Features: multi-file data pool; predefined models (classic / extended) or a
-custom circuit built in the text or graphical editor; fit settings (method,
-max iterations, weighting); run fit / apply result to initial values /
-export result (YAML) or fit curve (txt) / residual plot; circuit file
-save/load (`.ckt`, circuits saved from the graphical editor also keep the
-canvas layout); drag a frequency range on the Bode plot for a region pre-fit
-with small preset circuits; model simulation.
+Features: the plot is the main window body; a left sidebar holds everything
+else — multi-file data pool, predefined models (classic / extended) or a
+custom circuit built in the text or graphical editor, fit settings (method,
+max iterations, weighting), and the action buttons (run fit / apply result
+to initial values / export result (YAML) or fit curve (txt) / residual plot
+/ circuit save / circuit load / region pre-fit / simulate). Fit results
+appear in a compact strip below the plot.
+
+**Load circuit** opens a `.ckt` file directly into the graphical editor
+(restoring the saved canvas layout when present, otherwise auto-placed and
+auto-wired), mirrors it into the text editor and raises the graphical tab,
+so the circuit is immediately visible; circuits saved from the graphical
+editor keep the canvas layout. Drag a frequency range on the Bode plot for
+a region pre-fit with small preset circuits.
 
 The **text and graphical circuit editors stay in sync**: switching between
 their tabs copies the circuit over (text -> graphical is auto-placed and
@@ -96,11 +103,11 @@ Graphical editor interactions:
 - **delete**: click an element, port or wire to select it, then
   "Delete selected".
 
-Use **Save circuit** / **Load circuit** (below the editor tabs) to store the
-custom circuit as a `.ckt` file; the default location is `src/circuit/`.
-A circuit that cannot be reduced to a series/parallel structure between
-exactly two ports (e.g. unwired elements, bridge circuits) is rejected with
-an explanatory message.
+Use **Save circuit** / **Load circuit** (at the bottom of the sidebar) to
+store the custom circuit as a `.ckt` file; the default location is
+`src/circuit/`.  A circuit that cannot be reduced to a series/parallel
+structure between exactly two ports (e.g. unwired elements, bridge
+circuits) is rejected with an explanatory message.
 
 ## Circuit template files (.ckt)
 

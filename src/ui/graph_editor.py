@@ -234,8 +234,8 @@ class GraphicalCircuitEditor(tk.Frame):
 
     # ------------------------------------------------------------------ widgets
     def _create_widgets(self):
-        lib_frame = ttk.LabelFrame(self, text="Library", width=110)
-        lib_frame.pack(side=tk.LEFT, fill=tk.Y, padx=5, pady=5)
+        lib_frame = ttk.LabelFrame(self, text="Library", width=64)
+        lib_frame.pack(side=tk.LEFT, fill=tk.Y, padx=3, pady=3)
         lib_frame.pack_propagate(False)
 
         for label, elem_type in ELEMENT_BUTTONS:
@@ -252,7 +252,7 @@ class GraphicalCircuitEditor(tk.Frame):
         canvas_frame = ttk.Frame(right_frame)
         canvas_frame.pack(expand=True, fill=tk.BOTH)
         self.canvas = tk.Canvas(canvas_frame, bg="white",
-                                width=520, height=230)
+                                width=380, height=220)
         self.canvas.pack(expand=True, fill=tk.BOTH)
 
         toolbar = ttk.Frame(right_frame)
