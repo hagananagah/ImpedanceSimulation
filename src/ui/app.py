@@ -329,9 +329,10 @@ class ImpedanceFitApp:
                 self.status_label.config(
                     text=f"Graphical editor not synced: {exc}")
                 return
-            # deep copy so the two editors never share element objects
+            # deep copy so the two editors never share element objects;
+            # simplified() drops the wrapper nodes from netlist reduction
             self.text_editor.set_circuit(
-                CircuitNode.from_dict(node.to_dict()), state)
+                CircuitNode.from_dict(node.simplified().to_dict()), state)
         else:
             node, state = self.text_editor.get_circuit()
             if node.is_empty:
@@ -508,21 +509,24 @@ class ImpedanceFitApp:
                            "between them (graphical editor), or at least one "
                            "element (text editor).")
 
-    def save_template(self):
-        editor = self._current_editor()
-        if editor is None:
-            messagebox.showinfo("Info", self._EDITOR_TAB_HINT)
-            return
+    def _editor_with_content(self):
+        """The custom-circuit editor that currently holds a circuit, if any."""
+        if not self.graph_editor.is_empty():
+            return self.graph_editor
+        if not self.text_editor.is_empty():
+            return self.text_editor
+        return None
+
+    def _save_circuit_to_file(self, editor) -> bool:
+        """Save the editor's circuit to a .ckt file; True when saved."""
         try:
             node, state = editor.get_circuit()
         except ValueError as exc:
             messagebox.showerror("Cannot save circuit",
                                  str(exc) + self._VALID_CIRCUIT_HINT)
-            return
+            return False
         if node.is_empty:
-            messagebox.showerror("Cannot save circuit",
-                                 "The circuit is empty.")
-            return
+            return True  # nothing to save
         filepath = filedialog.asksaveasfilename(
             title="Save circuit file",
             initialdir=DEFAULT_CIRCUIT_DIR,
@@ -530,23 +534,52 @@ class ImpedanceFitApp:
             filetypes=[("Circuit files", "*.ckt"),
                        ("All files", "*.*")])
         if not filepath:
-            return
+            return False
         try:
             layout = (editor.layout_dict()
                       if isinstance(editor, GraphicalCircuitEditor) else None)
             save_circuit_file(filepath, node, state, layout=layout)
             messagebox.showinfo("Success", f"Circuit saved to:\n{filepath}")
+            return True
         except Exception as exc:
             messagebox.showerror("Error", f"Save failed:\n{exc}")
+            return False
+
+    def save_template(self):
+        editor = self._current_editor()
+        if editor is None:
+            messagebox.showinfo("Info", self._EDITOR_TAB_HINT)
+            return
+        if editor.is_empty():
+            # the other editor may hold the circuit the user means
+            other = (self.text_editor
+                     if isinstance(editor, GraphicalCircuitEditor)
+                     else self.graph_editor)
+            if not other.is_empty():
+                editor = other
+        self._save_circuit_to_file(editor)
 
     def load_template(self):
         """Load a circuit file and show it in the editors.
 
-        The circuit is always loaded into the graphical editor (restoring
-        the saved canvas layout when present, otherwise auto-placed and
-        auto-wired), mirrored into the text editor, and the graphical tab is
-        raised so the circuit is immediately visible.
+        If an editor already holds a circuit, offer to save it first.  The
+        loaded circuit goes into the graphical editor (restoring the saved
+        canvas layout when present, otherwise auto-placed and auto-wired),
+        is mirrored into the text editor, and the graphical tab is raised so
+        the circuit is immediately visible.
         """
+        current = self._editor_with_content()
+        if current is not None:
+            choice = messagebox.askyesnocancel(
+                "Unsaved circuit",
+                "The circuit editor already contains a circuit.\n\n"
+                "Save it before loading another one?\n"
+                "(Yes: save, then load - No: discard and load - "
+                "Cancel: keep editing)")
+            if choice is None:
+                return
+            if choice and not self._save_circuit_to_file(current):
+                return  # save cancelled or failed; keep the old circuit
         filepath = filedialog.askopenfilename(
             title="Load circuit file",
             initialdir=DEFAULT_CIRCUIT_DIR,

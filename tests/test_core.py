@@ -225,6 +225,49 @@ class TestWiringRoundtrip(unittest.TestCase):
         root.add(CircuitElement(ElementType.RESISTOR, "R1"))
         self._roundtrip(root)
 
+    def test_simplified_flattens_wrappers(self):
+        """Netlist-style wrapper nodes flatten: impedance unchanged."""
+        par = CircuitNode()
+        par.add(CircuitElement(ElementType.RESISTOR, "R3"))
+        par.add(CircuitElement(ElementType.CAPACITOR, "C1"),
+                Connection.PARALLEL)
+        wrap_par = CircuitNode()
+        wrap_par.add(par)
+        r2 = CircuitNode()
+        r2.add(CircuitElement(ElementType.RESISTOR, "R2"))
+        series2 = CircuitNode()
+        series2.add(r2)
+        series2.add(wrap_par, Connection.SERIES)
+        wrap_series2 = CircuitNode()
+        wrap_series2.add(series2)
+        r1 = CircuitNode()
+        r1.add(CircuitElement(ElementType.RESISTOR, "R1"))
+        wrap_r1 = CircuitNode()
+        wrap_r1.add(r1)
+        root = CircuitNode()
+        root.add(wrap_r1)
+        root.add(wrap_series2, Connection.SERIES)
+
+        flat = root.simplified()
+        self.assertEqual(flat.to_string(), "R1 + R2 + (R3 || C1)")
+        f = np.logspace(0, 6, 11)
+        params = {n: d for n, d, _b, _u in root.parameter_table()}
+        np.testing.assert_allclose(flat.impedance(f, params),
+                                   root.impedance(f, params), rtol=1e-12)
+
+    def test_simplified_keeps_mixed_groups(self):
+        """A parallel group inside a series chain must survive."""
+        par = CircuitNode()
+        par.add(CircuitElement(ElementType.RESISTOR, "R1"))
+        par.add(CircuitElement(ElementType.RESISTOR, "R2"),
+                Connection.PARALLEL)
+        root = CircuitNode()
+        root.add(par)
+        root.add(CircuitElement(ElementType.CAPACITOR, "C1"),
+                 Connection.SERIES)
+        flat = root.simplified()
+        self.assertEqual(flat.to_string(), "(R1 || R2) + C1")
+
     def test_default_circuit_files(self):
         for name in ("classic.ckt", "extended.ckt"):
             node, _state = load_circuit_file(DEFAULT_CIRCUIT_DIR / name)

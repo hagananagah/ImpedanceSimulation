@@ -85,9 +85,10 @@ appear in a compact strip below the plot.
 **Load circuit** opens a `.ckt` file directly into the graphical editor
 (restoring the saved canvas layout when present, otherwise auto-placed and
 auto-wired), mirrors it into the text editor and raises the graphical tab,
-so the circuit is immediately visible; circuits saved from the graphical
-editor keep the canvas layout. Drag a frequency range on the Bode plot for
-a region pre-fit with small preset circuits.
+so the circuit is immediately visible; if an editor already holds a
+circuit, you are first asked whether to save it. Circuits saved from the
+graphical editor keep the canvas layout. Drag a frequency range on the Bode
+plot for a region pre-fit with small preset circuits.
 
 The **text and graphical circuit editors stay in sync**: switching between
 their tabs copies the circuit over (text -> graphical is auto-placed and

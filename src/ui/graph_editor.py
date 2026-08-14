@@ -34,9 +34,10 @@ ELEMENT_BUTTONS = [
     ("WF", ElementType.WARBURG_FINITE),
 ]
 
-CLICK_HALO = 9      # px tolerance when clicking a terminal
+CLICK_HALO = 9      # px search radius when looking for a terminal
 TERMINAL_R = 7      # element terminal radius
-PORT_TERMINAL_R = 6
+TERMINAL_SLACK = 2  # px tolerance around the terminal's actual shape
+PORT_TERMINAL_R = 5
 
 HINT_TEXT = ("Wire: click two red terminals (Esc cancels).  "
              "Move: drag element body / port ring.  "
@@ -45,7 +46,7 @@ HINT_TEXT = ("Wire: click two red terminals (Esc cancels).  "
 
 # ---------------------------------------------------------------- canvas items
 class PortElement:
-    RADIUS = 10
+    RADIUS = 12
 
     def __init__(self, canvas, editor, x, y, port_id=None):
         self.canvas = canvas
@@ -253,7 +254,17 @@ class GraphicalCircuitEditor(tk.Frame):
         canvas_frame.pack(expand=True, fill=tk.BOTH)
         self.canvas = tk.Canvas(canvas_frame, bg="white",
                                 width=380, height=220)
-        self.canvas.pack(expand=True, fill=tk.BOTH)
+        xsb = ttk.Scrollbar(canvas_frame, orient=tk.HORIZONTAL,
+                            command=self.canvas.xview)
+        ysb = ttk.Scrollbar(canvas_frame, orient=tk.VERTICAL,
+                            command=self.canvas.yview)
+        self.canvas.configure(xscrollcommand=xsb.set,
+                              yscrollcommand=ysb.set)
+        self.canvas.grid(row=0, column=0, sticky=(tk.N, tk.S, tk.E, tk.W))
+        ysb.grid(row=0, column=1, sticky=(tk.N, tk.S))
+        xsb.grid(row=1, column=0, sticky=(tk.W, tk.E))
+        canvas_frame.rowconfigure(0, weight=1)
+        canvas_frame.columnconfigure(0, weight=1)
 
         toolbar = ttk.Frame(right_frame)
         toolbar.pack(fill=tk.X)
@@ -339,10 +350,19 @@ class GraphicalCircuitEditor(tk.Frame):
 
     # --------------------------------------------------------------- mouse I/O
     def _terminal_at(self, x, y):
-        """Canvas item id of a terminal within the click halo, or None."""
+        """Canvas item id of the terminal under the click, or None.
+
+        Candidates are found with a search halo, then verified against the
+        terminal's actual bounding box (plus a small slack) so that the
+        draggable ring of a port is not swallowed by the terminal hit zone.
+        """
         for item in self.canvas.find_overlapping(
                 x - CLICK_HALO, y - CLICK_HALO, x + CLICK_HALO, y + CLICK_HALO):
-            if "terminal" in self.canvas.gettags(item):
+            if "terminal" not in self.canvas.gettags(item):
+                continue
+            x0, y0, x1, y1 = self.canvas.coords(item)
+            if (x0 - TERMINAL_SLACK <= x <= x1 + TERMINAL_SLACK
+                    and y0 - TERMINAL_SLACK <= y <= y1 + TERMINAL_SLACK):
                 return item
         return None
 
@@ -527,10 +547,10 @@ class GraphicalCircuitEditor(tk.Frame):
         return node, self.param_table.get_state()
 
     # automatic layout grid
-    _EL_PITCH_X = 100   # horizontal space reserved per element
-    _EL_PITCH_Y = 80    # vertical space reserved per element row
-    _GAP_X = 20
-    _GAP_Y = 20
+    _EL_PITCH_X = 92    # horizontal space reserved per element
+    _EL_PITCH_Y = 74    # vertical space reserved per element row
+    _GAP_X = 10
+    _GAP_Y = 16
 
     def set_circuit(self, node: CircuitNode, param_state: ParamState = None):
         """Replace the canvas with an auto-laid-out, auto-wired rendering of
@@ -540,13 +560,14 @@ class GraphicalCircuitEditor(tk.Frame):
         if node.is_empty:
             self._notify()
             return
-        x0, y0 = 140, 60
+        x0, y0 = 110, 50
         total_w, _total_h = self._place(node, x0, y0)
-        self.ports["PORT1"] = PortElement(self.canvas, self, x0 - 80,
-                                          y0 + self._EL_PITCH_Y // 2, "PORT1")
+        port_y = y0 + self._EL_PITCH_Y // 2
+        self.ports["PORT1"] = PortElement(self.canvas, self, x0 - 50,
+                                          port_y, "PORT1")
         self.ports["PORT2"] = PortElement(self.canvas, self,
-                                          x0 + total_w + 80,
-                                          y0 + self._EL_PITCH_Y // 2, "PORT2")
+                                          x0 + total_w + 50, port_y,
+                                          "PORT2")
         for start, end in wires_for_circuit(node):
             self.wires.append(CanvasWire(self.canvas, start, end))
         self._refresh_params()
@@ -654,5 +675,13 @@ class GraphicalCircuitEditor(tk.Frame):
 
     def _notify(self):
         self.version += 1
+        self._update_scrollregion()
         if self.on_update_callback:
             self.on_update_callback()
+
+    def _update_scrollregion(self):
+        bbox = self.canvas.bbox("all")
+        if bbox is not None:
+            pad = 20
+            self.canvas.configure(scrollregion=(
+                bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad))

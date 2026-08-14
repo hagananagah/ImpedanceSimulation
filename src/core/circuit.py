@@ -199,5 +199,38 @@ class CircuitNode:
                              else "||")
         return " ".join(parts)
 
+    def simplified(self) -> "CircuitNode":
+        """Return an equivalent tree with redundant nesting removed.
+
+        * a sub-circuit with a single child is replaced by that child;
+        * a sub-circuit whose internal connections are all equal to the
+          connection attaching it to the parent is merged into the parent
+          (series and parallel are both associative here, and children are
+          evaluated left to right, so the flattening is impedance-exact).
+
+        Useful for displaying trees rebuilt from a wiring netlist, which
+        tend to carry layers of single-child wrapper nodes.
+        """
+        out = CircuitNode()
+        for i, child in enumerate(self.children):
+            conn = self.connections[i - 1] if i > 0 else None
+            if isinstance(child, CircuitNode):
+                child = child.simplified()
+                if len(child.children) == 1:
+                    out.add(child.children[0], conn)
+                    continue
+                same = child.connections[0]
+                if (child.connections
+                        and all(c == same for c in child.connections)
+                        and (conn == same
+                             or (conn is None  # first child: only safe when
+                                 and all(c == same           # the whole parent
+                                         for c in self.connections)))):
+                    for sub in child.children:
+                        out.add(sub, same if out.children else None)
+                    continue
+            out.add(child, conn)
+        return out
+
     def __str__(self):
         return self.to_string()
