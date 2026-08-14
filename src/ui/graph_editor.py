@@ -1,19 +1,27 @@
 """Graphical custom circuit editor.
 
-Elements and ports are placed on a canvas, wired up in connect mode, and the
-resulting netlist is reduced to a series/parallel circuit tree by
-``core.netlist.build_circuit_from_netlist``.  Element positions and wires can
-be stored inside a circuit template file as an optional ``layout`` section.
+Elements and ports are placed on a canvas and wired by clicking two
+terminals (the red dots) one after another.  The resulting netlist is
+reduced to a series/parallel circuit tree by
+``core.netlist.build_circuit_from_netlist``.  Element positions and wires
+can be stored inside a circuit template file as an optional ``layout``
+section.
+
+Interaction summary:
+
+* **wire**: click a terminal, then click the second terminal (Esc cancels);
+* **move**: drag an element body or a port ring;
+* **delete**: click an element/port/wire to select it, then "Delete selected".
 """
 
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 from typing import Dict, List, Optional, Tuple
 
-from core import (CircuitElement, CircuitNode, ElementType,
+from core import (CircuitElement, CircuitNode, Connection, ElementType,
                   build_circuit_from_netlist, element_terminal,
                   port_terminal, terminal_owner)
-from core.netlist import LEFT, RIGHT
+from core.netlist import LEFT, RIGHT, wires_for_circuit
 
 from .param_table import ParamTable, ParamState
 
@@ -26,10 +34,18 @@ ELEMENT_BUTTONS = [
     ("WF", ElementType.WARBURG_FINITE),
 ]
 
+CLICK_HALO = 9      # px tolerance when clicking a terminal
+TERMINAL_R = 7      # element terminal radius
+PORT_TERMINAL_R = 6
+
+HINT_TEXT = ("Wire: click two red terminals (Esc cancels).  "
+             "Move: drag element body / port ring.  "
+             "Rename: double-click.  Delete: select, then button.")
+
 
 # ---------------------------------------------------------------- canvas items
 class PortElement:
-    RADIUS = 8
+    RADIUS = 10
 
     def __init__(self, canvas, editor, x, y, port_id=None):
         self.canvas = canvas
@@ -45,11 +61,12 @@ class PortElement:
             self.x - r, self.y - r, self.x + r, self.y + r,
             fill="yellow", outline="black", width=2, tags=("port", self.id))
         self.terminal = self.canvas.create_oval(
-            self.x - 3, self.y - 3, self.x + 3, self.y + 3,
+            self.x - PORT_TERMINAL_R, self.y - PORT_TERMINAL_R,
+            self.x + PORT_TERMINAL_R, self.y + PORT_TERMINAL_R,
             fill="red", outline="black",
             tags=("terminal", port_terminal(self.id)))
         self.text = self.canvas.create_text(
-            self.x, self.y - r - 5, text=self.id,
+            self.x, self.y - r - 6, text=self.id,
             font=("Arial", 8), tags=("port_text", self.id))
         self.canvas.tag_bind(self.circle, "<Double-1>", self.on_double_click)
         self.canvas.tag_bind(self.text, "<Double-1>", self.on_double_click)
@@ -106,7 +123,7 @@ class CanvasElement:
         self.name_text = self.canvas.create_text(
             self.x, self.y - h - 8, text=self.id,
             font=("Arial", 8), tags=("element_name", self.id))
-        r = 4
+        r = TERMINAL_R
         self.term_left = self.canvas.create_oval(
             self.x - w - r, self.y - r, self.x - w + r, self.y + r,
             fill="red", outline="black",
@@ -180,6 +197,12 @@ class CanvasWire:
                 x0, y0, x1, y1, fill="black", width=2, tags=(self.tag,))
             self.canvas.tag_lower(self.line_id)
 
+    def set_selected(self, selected: bool):
+        if self.line_id is not None:
+            self.canvas.itemconfig(
+                self.line_id, fill="orange" if selected else "black",
+                width=3 if selected else 2)
+
     def delete(self):
         if self.line_id is not None:
             self.canvas.delete(self.line_id)
@@ -191,23 +214,27 @@ class GraphicalCircuitEditor(tk.Frame):
     def __init__(self, parent, on_update_callback=None):
         super().__init__(parent)
         self.on_update_callback = on_update_callback
+        self.version = 0  # bumped on every mutation, used for tab sync
         self.elements: Dict[str, CanvasElement] = {}
         self.ports: Dict[str, PortElement] = {}
         self.wires: List[CanvasWire] = []
         self.selected_obj = None
+        self.selected_wire: Optional[CanvasWire] = None
         self.drag_start = None
         self.drag_origin = None
-        self.connecting = False
-        self.connect_start = None  # terminal label
+        self.connect_start = None  # terminal label of the pending wire start
+        self._temp_line = None     # rubber-band preview while wiring
 
         self._create_widgets()
         self.canvas.bind("<Button-1>", self.on_canvas_click)
         self.canvas.bind("<B1-Motion>", self.on_canvas_drag)
         self.canvas.bind("<ButtonRelease-1>", self.on_canvas_release)
+        self.canvas.bind("<Motion>", self.on_motion)
+        self.canvas.bind("<Escape>", self.on_escape)
 
     # ------------------------------------------------------------------ widgets
     def _create_widgets(self):
-        lib_frame = ttk.LabelFrame(self, text="Library", width=120)
+        lib_frame = ttk.LabelFrame(self, text="Library", width=110)
         lib_frame.pack(side=tk.LEFT, fill=tk.Y, padx=5, pady=5)
         lib_frame.pack_propagate(False)
 
@@ -225,20 +252,17 @@ class GraphicalCircuitEditor(tk.Frame):
         canvas_frame = ttk.Frame(right_frame)
         canvas_frame.pack(expand=True, fill=tk.BOTH)
         self.canvas = tk.Canvas(canvas_frame, bg="white",
-                                width=800, height=300)
+                                width=520, height=230)
         self.canvas.pack(expand=True, fill=tk.BOTH)
 
         toolbar = ttk.Frame(right_frame)
         toolbar.pack(fill=tk.X)
-        ttk.Button(toolbar, text="Wire mode",
-                   command=self.start_connect_mode).pack(side=tk.LEFT, padx=2)
-        ttk.Button(toolbar, text="Select mode",
-                   command=self.stop_connect_mode).pack(side=tk.LEFT, padx=2)
         ttk.Button(toolbar, text="Delete selected",
                    command=self.delete_selected).pack(side=tk.LEFT, padx=2)
         ttk.Button(toolbar, text="Clear all",
                    command=self.clear_all).pack(side=tk.LEFT, padx=2)
-        self.mode_label = ttk.Label(toolbar, text="Mode: select")
+        self.mode_label = ttk.Label(toolbar, text=HINT_TEXT,
+                                    foreground="gray40")
         self.mode_label.pack(side=tk.LEFT, padx=10)
 
         table_frame = ttk.LabelFrame(self, text="Element parameters")
@@ -255,8 +279,8 @@ class GraphicalCircuitEditor(tk.Frame):
             count += 1
         elem_id = f"{base}{count}"
         circuit_elem = CircuitElement(elem_type, elem_id)
-        x = 120 + (len(self.elements) % 5) * 90
-        y = 120 + (len(self.elements) // 5) * 70
+        x = 120 + (len(self.elements) % 5) * 100
+        y = 110 + (len(self.elements) // 5) * 80
         self.elements[elem_id] = CanvasElement(self.canvas, self,
                                                circuit_elem, x, y)
         self._refresh_params()
@@ -269,7 +293,7 @@ class GraphicalCircuitEditor(tk.Frame):
             return
         count = len(self.ports) + 1
         port_id = f"PORT{count}"
-        x, y = 60, 120 + (count - 1) * 160
+        x, y = 60, 110 + (count - 1) * 170
         self.ports[port_id] = PortElement(self.canvas, self, x, y, port_id)
         self._notify()
 
@@ -314,19 +338,33 @@ class GraphicalCircuitEditor(tk.Frame):
         return element_terminal(new_id, side)
 
     # --------------------------------------------------------------- mouse I/O
+    def _terminal_at(self, x, y):
+        """Canvas item id of a terminal within the click halo, or None."""
+        for item in self.canvas.find_overlapping(
+                x - CLICK_HALO, y - CLICK_HALO, x + CLICK_HALO, y + CLICK_HALO):
+            if "terminal" in self.canvas.gettags(item):
+                return item
+        return None
+
     def on_canvas_click(self, event):
-        items = self.canvas.find_closest(event.x, event.y)
+        self.canvas.focus_set()
+        term_item = self._terminal_at(event.x, event.y)
+        if term_item is not None:
+            self._handle_terminal_click(term_item)
+            return
+        if self.connect_start is not None:
+            self._reset_connect()
+            return
+        items = self.canvas.find_closest(event.x, event.y, halo=5)
         if not items:
             self.deselect_all()
             return
         item = items[0]
         tags = self.canvas.gettags(item)
-
-        if self.connecting:
-            if any(tag.startswith("term_") for tag in tags):
-                self._handle_terminal_click(item, tags)
-            return
-
+        for wire in self.wires:
+            if wire.line_id == item:
+                self._select_wire(wire)
+                return
         for tag in tags:
             if tag in self.elements:
                 self._select(self.elements[tag])
@@ -342,17 +380,29 @@ class GraphicalCircuitEditor(tk.Frame):
         self.drag_start = None
         if isinstance(obj, CanvasElement):
             self.canvas.itemconfig(obj.rect, outline="red")
+        else:
+            self.canvas.itemconfig(obj.circle, outline="red")
+
+    def _select_wire(self, wire):
+        self.deselect_all()
+        self.selected_wire = wire
+        wire.set_selected(True)
 
     def deselect_all(self):
-        if self.selected_obj is not None and isinstance(self.selected_obj,
-                                                        CanvasElement):
-            self.canvas.itemconfig(self.selected_obj.rect, outline="black")
+        if self.selected_obj is not None:
+            item = (self.selected_obj.rect
+                    if isinstance(self.selected_obj, CanvasElement)
+                    else self.selected_obj.circle)
+            self.canvas.itemconfig(item, outline="black")
+        if self.selected_wire is not None:
+            self.selected_wire.set_selected(False)
         self.selected_obj = None
+        self.selected_wire = None
         self.drag_start = None
         self.drag_origin = None
 
     def on_canvas_drag(self, event):
-        if self.connecting or self.selected_obj is None:
+        if self.connect_start is not None or self.selected_obj is None:
             return
         if self.drag_start is None:
             self.drag_start = (event.x, event.y)
@@ -367,29 +417,40 @@ class GraphicalCircuitEditor(tk.Frame):
         self.drag_start = None
         self.drag_origin = None
 
-    # --------------------------------------------------------------- wire mode
-    def start_connect_mode(self):
-        self.connecting = True
-        self.mode_label.config(text="Mode: wire (click terminals)")
+    def on_motion(self, event):
+        if self.connect_start is not None and self._temp_line is not None:
+            coords = self.canvas.coords(self._temp_line)
+            self.canvas.coords(self._temp_line,
+                               coords[0], coords[1], event.x, event.y)
+
+    def on_escape(self, _event):
         self._reset_connect()
 
-    def stop_connect_mode(self):
-        self.connecting = False
-        self.mode_label.config(text="Mode: select")
-        self._reset_connect()
-
+    # ------------------------------------------------------------------ wiring
     def _reset_connect(self):
         if self.connect_start is not None:
             self.canvas.itemconfig(self.connect_start, fill="red")
             self.connect_start = None
+        if self._temp_line is not None:
+            self.canvas.delete(self._temp_line)
+            self._temp_line = None
+        self.mode_label.config(text=HINT_TEXT, foreground="gray40")
 
-    def _handle_terminal_click(self, item, tags):
-        term_id = next((t for t in tags if t.startswith("term_")), None)
+    def _handle_terminal_click(self, item):
+        term_id = next((t for t in self.canvas.gettags(item)
+                        if t.startswith("term_")), None)
         if term_id is None:
             return
         if self.connect_start is None:
+            self.deselect_all()
             self.connect_start = term_id
             self.canvas.itemconfig(item, fill="green")
+            x0, y0 = CanvasWire._center(self.canvas.coords(item))
+            self._temp_line = self.canvas.create_line(
+                x0, y0, x0, y0, fill="green", dash=(4, 3))
+            self.mode_label.config(
+                text=f"Wiring from {term_id}: click the second terminal "
+                     f"(Esc cancels)", foreground="green")
             return
         start_term = self.connect_start
         if terminal_owner(start_term) == terminal_owner(term_id):
@@ -398,7 +459,6 @@ class GraphicalCircuitEditor(tk.Frame):
                                    "object.", parent=self)
             self._reset_connect()
             return
-        # Avoid duplicate wires
         pair = {start_term, term_id}
         for wire in self.wires:
             if {wire.start_term, wire.end_term} == pair:
@@ -410,10 +470,17 @@ class GraphicalCircuitEditor(tk.Frame):
 
     # ------------------------------------------------------------------ delete
     def delete_selected(self):
+        if self.selected_wire is not None:
+            wire = self.selected_wire
+            wire.delete()
+            self.wires.remove(wire)
+            self.selected_wire = None
+            self._notify()
+            return
         obj = self.selected_obj
         if obj is None:
-            messagebox.showinfo("Info", "Select an element or port first.",
-                                parent=self)
+            messagebox.showinfo("Info", "Select an element, port or wire "
+                                        "first.", parent=self)
             return
         obj_id = obj.id
         obj.delete()
@@ -442,9 +509,8 @@ class GraphicalCircuitEditor(tk.Frame):
             wire.delete()
         self.wires.clear()
         self.selected_obj = None
+        self.selected_wire = None
         self._reset_connect()
-        self.connecting = False
-        self.mode_label.config(text="Mode: select")
         self._refresh_params()
         self._notify()
 
@@ -460,31 +526,61 @@ class GraphicalCircuitEditor(tk.Frame):
         node = build_circuit_from_netlist(elements, wires, self.ports.keys())
         return node, self.param_table.get_state()
 
-    def set_circuit(self, node: CircuitNode, param_state: ParamState = None):
-        """Replace the canvas with the elements of a circuit tree.
+    # automatic layout grid
+    _EL_PITCH_X = 100   # horizontal space reserved per element
+    _EL_PITCH_Y = 80    # vertical space reserved per element row
+    _GAP_X = 20
+    _GAP_Y = 20
 
-        Wires cannot be reconstructed from the tree alone, so elements are
-        placed on a grid and must be re-wired (or load a template that has a
-        layout section, see :meth:`load_layout`).
-        """
+    def set_circuit(self, node: CircuitNode, param_state: ParamState = None):
+        """Replace the canvas with an auto-laid-out, auto-wired rendering of
+        the circuit tree ``node`` (used for template loading and for syncing
+        from the text circuit editor)."""
         self.clear_all()
-        x, y = 120, 120
-        for i, elem in enumerate(node.iter_elements()):
-            placed = CircuitElement(elem.type, elem.name)
-            self.elements[elem.name] = CanvasElement(
-                self.canvas, self, placed, x, y)
-            x += 90
-            if (i + 1) % 5 == 0:
-                x = 120
-                y += 70
-        for port_id in ("PORT1", "PORT2"):
-            self.ports[port_id] = PortElement(self.canvas, self, 60,
-                                              120 if port_id == "PORT1" else 280,
-                                              port_id)
+        if node.is_empty:
+            self._notify()
+            return
+        x0, y0 = 140, 60
+        total_w, _total_h = self._place(node, x0, y0)
+        self.ports["PORT1"] = PortElement(self.canvas, self, x0 - 80,
+                                          y0 + self._EL_PITCH_Y // 2, "PORT1")
+        self.ports["PORT2"] = PortElement(self.canvas, self,
+                                          x0 + total_w + 80,
+                                          y0 + self._EL_PITCH_Y // 2, "PORT2")
+        for start, end in wires_for_circuit(node):
+            self.wires.append(CanvasWire(self.canvas, start, end))
         self._refresh_params()
         if param_state:
             self.param_table.set_state(param_state)
         self._notify()
+
+    def _place(self, child, x, y) -> Tuple[int, int]:
+        """Create canvas items for ``child`` at grid position (x, y).
+
+        Connections are folded left-to-right: series children go to the
+        right of the accumulated block, parallel children below it.
+        Returns the (width, height) of the occupied bounding box.
+        """
+        if isinstance(child, CircuitElement):
+            placed = CircuitElement(child.type, child.name)
+            self.elements[child.name] = CanvasElement(
+                self.canvas, self, placed,
+                x + self._EL_PITCH_X // 2, y + self._EL_PITCH_Y // 2)
+            return self._EL_PITCH_X, self._EL_PITCH_Y
+        acc_w = acc_h = 0
+        for i, sub in enumerate(child.children):
+            if i == 0:
+                acc_w, acc_h = self._place(sub, x, y)
+                continue
+            if child.connections[i - 1] == Connection.SERIES:
+                w, h = self._place(sub, x + acc_w + self._GAP_X, y)
+                acc_w += self._GAP_X + w
+                acc_h = max(acc_h, h)
+            else:
+                w, h = self._place(sub, x, y + acc_h + self._GAP_Y)
+                acc_h += self._GAP_Y + h
+                acc_w = max(acc_w, w)
+        return acc_w, acc_h
 
     def is_empty(self) -> bool:
         return not self.elements
@@ -557,5 +653,6 @@ class GraphicalCircuitEditor(tk.Frame):
         self.param_table.set_rows(rows)
 
     def _notify(self):
+        self.version += 1
         if self.on_update_callback:
             self.on_update_callback()

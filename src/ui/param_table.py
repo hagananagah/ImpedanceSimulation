@@ -20,7 +20,7 @@ class ParamTable(ttk.Frame):
         self.on_change = on_change
 
         columns = ("value", "lower", "upper", "fix", "unit")
-        self.tree = ttk.Treeview(self, columns=columns, height=8)
+        self.tree = ttk.Treeview(self, columns=columns, height=6)
         self.tree.heading("#0", text="Parameter")
         self.tree.heading("value", text="Initial value")
         self.tree.heading("lower", text="Lower bound")

@@ -165,6 +165,72 @@ class TestCircuit(unittest.TestCase):
             build_circuit_from_netlist(elements, [], ["P1"])
 
 
+class TestWiringRoundtrip(unittest.TestCase):
+    """core.netlist.wires_for_circuit: tree -> wires -> tree must preserve
+    the impedance (used by the graphical editor's auto-wiring)."""
+
+    def _roundtrip(self, node):
+        from core import (build_circuit_from_netlist, wires_for_circuit)
+        wires = wires_for_circuit(node)
+        elements = {e.name: CircuitElement(e.type, e.name)
+                    for e in node.iter_elements()}
+        rebuilt = build_circuit_from_netlist(elements, wires,
+                                             ["PORT1", "PORT2"])
+        f = np.logspace(0, 6, 25)
+        params = {}
+        for name, default, _bounds, _unit in node.parameter_table():
+            params[name] = default
+        np.testing.assert_allclose(rebuilt.impedance(f, params),
+                                   node.impedance(f, params),
+                                   rtol=1e-10, atol=1e-12)
+
+    def test_series_parallel_nesting(self):
+        root = CircuitNode()
+        root.add(CircuitElement(ElementType.RESISTOR, "R1"))
+        sub = CircuitNode()
+        sub.add(CircuitElement(ElementType.RESISTOR, "R2"))
+        sub.add(CircuitElement(ElementType.CPE, "Q1"), Connection.PARALLEL)
+        root.add(sub, Connection.SERIES)
+        sub2 = CircuitNode()
+        sub2.add(CircuitElement(ElementType.RESISTOR, "R3"))
+        sub2.add(CircuitElement(ElementType.CPE, "Q2"), Connection.PARALLEL)
+        root.add(sub2, Connection.SERIES)
+        self._roundtrip(root)
+
+    def test_mixed_connections_in_one_group(self):
+        """Flat node R1 + R2 || R3 evaluates as (R1 + R2) || R3."""
+        root = CircuitNode()
+        root.add(CircuitElement(ElementType.RESISTOR, "R1"))
+        root.add(CircuitElement(ElementType.RESISTOR, "R2"),
+                 Connection.SERIES)
+        root.add(CircuitElement(ElementType.CAPACITOR, "C1"),
+                 Connection.PARALLEL)
+        self._roundtrip(root)
+
+    def test_deeply_nested(self):
+        root = CircuitNode()
+        root.add(CircuitElement(ElementType.RESISTOR, "R1"))
+        outer = CircuitNode()
+        outer.add(CircuitElement(ElementType.RESISTOR, "R2"))
+        inner = CircuitNode()
+        inner.add(CircuitElement(ElementType.RESISTOR, "R3"))
+        inner.add(CircuitElement(ElementType.CAPACITOR, "C1"),
+                  Connection.SERIES)
+        outer.add(inner, Connection.PARALLEL)
+        root.add(outer, Connection.SERIES)
+        self._roundtrip(root)
+
+    def test_single_element(self):
+        root = CircuitNode()
+        root.add(CircuitElement(ElementType.RESISTOR, "R1"))
+        self._roundtrip(root)
+
+    def test_default_circuit_files(self):
+        for name in ("classic.ckt", "extended.ckt"):
+            node, _state = load_circuit_file(DEFAULT_CIRCUIT_DIR / name)
+            self._roundtrip(node)
+
+
 class TestCircuitFile(unittest.TestCase):
     """The human-editable .ckt template format."""
 

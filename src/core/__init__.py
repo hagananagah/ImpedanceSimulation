@@ -18,7 +18,7 @@ from .models import (CUSTOM_MODEL_KEY, CUSTOM_MODEL_LABEL,
                      PREDEFINED_MODELS, QUICK_FIT_PRESETS, PredefinedModel,
                      QuickFitPreset, model_classic, model_extended)
 from .netlist import (build_circuit_from_netlist, element_terminal,
-                      port_terminal, terminal_owner)
+                      port_terminal, terminal_owner, wires_for_circuit)
 
 __all__ = [
     "CircuitElement", "CircuitNode", "Connection",
@@ -31,7 +31,7 @@ __all__ = [
     "QUICK_FIT_PRESETS", "PredefinedModel", "QuickFitPreset",
     "model_classic", "model_extended",
     "build_circuit_from_netlist", "element_terminal", "port_terminal",
-    "terminal_owner",
+    "terminal_owner", "wires_for_circuit",
     "load_circuit_file", "save_circuit_file", "read_circuit_payload",
     "resolve_circuit_path", "parse_circuit_expression",
     "circuit_to_expression", "CircuitFileError", "ParamState",

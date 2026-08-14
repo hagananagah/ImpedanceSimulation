@@ -142,13 +142,16 @@ def build_circuit_from_netlist(
                 new_edges[edge_key(n1, n2)] = [vid]
                 return reduce_graph(nodes, new_edges)
 
-        # 2) series collapse: a degree-2 node joins exactly two edges
+        # 2) series collapse: a degree-2 node joins exactly two edges.
+        # Port nodes are excluded: they are the external terminals and must
+        # survive to the end, otherwise a port in the middle of a series
+        # path would be folded into the chain (wrong topology).
         degree = {n: 0 for n in nodes}
         for (n1, n2), items in edges.items():
             degree[n1] += len(items)
             degree[n2] += len(items)
         for node in nodes:
-            if degree[node] != 2:
+            if node in port_nodes or degree[node] != 2:
                 continue
             incident = [((n1, n2), items) for (n1, n2), items in edges.items()
                         if n1 == node or n2 == node]
@@ -178,3 +181,41 @@ def build_circuit_from_netlist(
     if not elements:
         raise ValueError("The circuit is empty.")
     return reduce_graph(all_nodes, edges)
+
+
+def wires_for_circuit(node: CircuitNode,
+                      port_ids: Tuple[str, str] = ("PORT1", "PORT2")
+                      ) -> List[Tuple[str, str]]:
+    """Generate a wiring netlist that reproduces the circuit tree ``node``.
+
+    The returned wires connect element/port terminals such that
+    :func:`build_circuit_from_netlist` reduces them back to an equivalent
+    circuit.  Connections inside a node are folded left-to-right, matching
+    the evaluation order of :meth:`CircuitNode.impedance`, so nodes with
+    mixed series/parallel connections are supported.  This is used by the
+    graphical editor to render a circuit tree as an auto-wired canvas.
+    """
+    wires: List[Tuple[str, str]] = []
+
+    def emit(child) -> Tuple[str, str]:
+        """Append the child's internal wires; return its (in, out) terminal."""
+        if isinstance(child, CircuitElement):
+            return (element_terminal(child.name, LEFT),
+                    element_terminal(child.name, RIGHT))
+        terms = [emit(c) for c in child.children]
+        acc_in, acc_out = terms[0]
+        for conn, (cin, cout) in zip(child.connections, terms[1:]):
+            if conn == Connection.SERIES:
+                wires.append((acc_out, cin))
+                acc_out = cout
+            else:
+                wires.append((acc_in, cin))
+                wires.append((acc_out, cout))
+        return acc_in, acc_out
+
+    if node.is_empty:
+        return wires
+    in_term, out_term = emit(node)
+    wires.append((port_terminal(port_ids[0]), in_term))
+    wires.append((out_term, port_terminal(port_ids[1])))
+    return wires

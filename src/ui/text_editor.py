@@ -28,6 +28,7 @@ class CircuitTextEditor(tk.Frame):
     def __init__(self, parent, on_update_callback=None):
         super().__init__(parent, relief=tk.GROOVE, bd=2)
         self.on_update_callback = on_update_callback
+        self.version = 0  # bumped on every mutation, used for tab sync
 
         self.root_node = CircuitNode()
         self.node_stack = [self.root_node]
@@ -164,6 +165,7 @@ class CircuitTextEditor(tk.Frame):
                 for name, default, (lo, hi), unit
                 in self.root_node.parameter_table()]
         self.param_table.set_rows(rows)
+        self.version += 1
         if self.on_update_callback:
             self.on_update_callback()
 

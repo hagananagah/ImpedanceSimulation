@@ -77,10 +77,30 @@ python gui.py
 Features: multi-file data pool; predefined models (classic / extended) or a
 custom circuit built in the text or graphical editor; fit settings (method,
 max iterations, weighting); run fit / apply result to initial values /
-export result (YAML) or fit curve (txt) / residual plot; circuit template
-save/load (`.ckt`, graphical editor templates also keep the canvas layout);
-drag a frequency range on the Bode plot for a region pre-fit with small
-preset circuits; model simulation.
+export result (YAML) or fit curve (txt) / residual plot; circuit file
+save/load (`.ckt`, circuits saved from the graphical editor also keep the
+canvas layout); drag a frequency range on the Bode plot for a region pre-fit
+with small preset circuits; model simulation.
+
+The **text and graphical circuit editors stay in sync**: switching between
+their tabs copies the circuit over (text -> graphical is auto-placed and
+auto-wired; graphical -> text goes through the netlist reduction), so you
+can sketch in one editor and refine in the other.
+
+Graphical editor interactions:
+
+- **wire**: click a red terminal dot, then click the second terminal
+  (a dashed preview follows the cursor; `Esc` cancels);
+- **move**: drag an element body or a port ring;
+- **rename**: double-click an element or port;
+- **delete**: click an element, port or wire to select it, then
+  "Delete selected".
+
+Use **Save circuit** / **Load circuit** (below the editor tabs) to store the
+custom circuit as a `.ckt` file; the default location is `src/circuit/`.
+A circuit that cannot be reduced to a series/parallel structure between
+exactly two ports (e.g. unwired elements, bridge circuits) is rejected with
+an explanatory message.
 
 ## Circuit template files (.ckt)
 
@@ -177,4 +197,8 @@ issues fixed by the refactor:
   removed.
 - Quick-fit presets allowed negative resistances; all lower bounds are
   now 0.
+- The graphical netlist reduction could series-collapse a degree-2 *port*
+  node, folding the external terminal into the middle of a series chain
+  and producing a wrong topology depending on (hash-randomized) set
+  iteration order; port nodes are now protected.
 - The plotting phase axis and Nyquist/Bode behaviour are unchanged.
