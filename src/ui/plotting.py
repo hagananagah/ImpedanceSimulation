@@ -19,6 +19,7 @@ def make_nyquist_bode_figure(
         data_sets: Sequence[Tuple[str, np.ndarray, np.ndarray]],
         current: Optional[str] = None,
         fit: Optional[Tuple[np.ndarray, np.ndarray, str]] = None,
+        fig: Optional[Figure] = None,
         figsize=(9, 6), dpi=100) -> Figure:
     """Build the standard Nyquist + Bode figure.
 
@@ -29,8 +30,12 @@ def make_nyquist_bode_figure(
     fit : optional (freq, Z_fit, label); when given, only the data set that
         belongs to the fit (the first entry of ``data_sets``) is drawn
         together with the fitted curve.
+    fig : optional existing Figure to redraw into (used by the GUI).
     """
-    fig = Figure(figsize=figsize, dpi=dpi)
+    if fig is None:
+        fig = Figure(figsize=figsize, dpi=dpi)
+    else:
+        fig.clear()
     ax1 = fig.add_subplot(2, 1, 1)
     ax2 = fig.add_subplot(2, 1, 2)
 
@@ -100,9 +105,13 @@ def _style_bode(ax2, ax2_twin, twin_grid):
 
 
 def make_residual_figure(freq: np.ndarray, Z_exp: np.ndarray,
-                         Z_fit: np.ndarray, figsize=(7, 4), dpi=100) -> Figure:
+                         Z_fit: np.ndarray, fig: Optional[Figure] = None,
+                         figsize=(7, 4), dpi=100) -> Figure:
     """Residuals (real/imag) versus frequency."""
-    fig = Figure(figsize=figsize, dpi=dpi)
+    if fig is None:
+        fig = Figure(figsize=figsize, dpi=dpi)
+    else:
+        fig.clear()
     ax = fig.add_subplot(1, 1, 1)
     resid_real = Z_exp.real - Z_fit.real
     resid_imag = Z_exp.imag - Z_fit.imag

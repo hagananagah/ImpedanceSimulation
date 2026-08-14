@@ -19,9 +19,6 @@ that did not line up with ``len(elements) + len(subcircuits) - 1``.
 from enum import Enum
 from typing import Dict, Iterator, List, Tuple, Union
 
-import json
-from pathlib import Path
-
 import numpy as np
 
 from .elements import (ELEMENT_SPECS, ElementType, element_impedance,
@@ -198,96 +195,9 @@ class CircuitNode:
             else:
                 parts.append(f"({child.to_string()})")
             if i < len(self.connections):
-                parts.append("-" if self.connections[i] == Connection.SERIES
+                parts.append("+" if self.connections[i] == Connection.SERIES
                              else "||")
         return " ".join(parts)
 
     def __str__(self):
         return self.to_string()
-
-
-# ----------------------------------------------------------------------
-# Circuit template files (JSON)
-# ----------------------------------------------------------------------
-#
-# A circuit file stores the circuit topology plus the current parameter
-# state (initial value, bounds, fixed flag) for each element parameter:
-#
-# {
-#   "format": "impedance-circuit",
-#   "version": 1,
-#   "circuit": { ...CircuitNode.to_dict()... },
-#   "parameters": {
-#       "R1_R": {"value": 10.0, "lower": 0.0, "upper": 1e15, "fixed": false},
-#       ...
-#   }
-# }
-#
-# Parameters missing from the file fall back to the element defaults.
-
-CIRCUIT_FILE_FORMAT = "impedance-circuit"
-CIRCUIT_FILE_VERSION = 1
-
-#: Parameter state entry: (value, lower, upper, fixed)
-ParamState = Dict[str, Tuple[float, float, float, bool]]
-
-
-def save_circuit_file(path, node: "CircuitNode",
-                      param_state: ParamState = None):
-    """Write a circuit template JSON file.
-
-    param_state maps full parameter name ("<elem>_<param>") to
-    (value, lower, upper, fixed).  Parameters not listed are written with
-    their element defaults so the file is self-contained.
-    """
-    node.validate()
-    param_state = dict(param_state or {})
-    parameters = {}
-    for full_name, default, (lo, hi), _unit in node.parameter_table():
-        value, lower, upper, fixed = param_state.get(
-            full_name, (default, lo, hi, False))
-        parameters[full_name] = {
-            "value": float(value), "lower": float(lower),
-            "upper": float(upper), "fixed": bool(fixed),
-        }
-    payload = {
-        "format": CIRCUIT_FILE_FORMAT,
-        "version": CIRCUIT_FILE_VERSION,
-        "circuit": node.to_dict(),
-        "parameters": parameters,
-    }
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh, indent=2)
-
-
-def load_circuit_file(path) -> Tuple["CircuitNode", ParamState]:
-    """Read a circuit template JSON file.
-
-    Returns (node, param_state) where param_state maps full parameter name
-    to (value, lower, upper, fixed), filled with element defaults for
-    parameters not present in the file.
-    """
-    with open(path, "r", encoding="utf-8") as fh:
-        payload = json.load(fh)
-    if payload.get("format") != CIRCUIT_FILE_FORMAT:
-        raise ValueError(f"{path} is not an impedance circuit file "
-                         f"(missing format='{CIRCUIT_FILE_FORMAT}').")
-    version = payload.get("version", 0)
-    if version > CIRCUIT_FILE_VERSION:
-        raise ValueError(f"Unsupported circuit file version {version}.")
-    node = CircuitNode.from_dict(payload["circuit"])
-    node.validate()
-
-    saved = payload.get("parameters", {})
-    param_state: ParamState = {}
-    for full_name, default, (lo, hi), _unit in node.parameter_table():
-        entry = saved.get(full_name, {})
-        param_state[full_name] = (
-            float(entry.get("value", default)),
-            float(entry.get("lower", lo)),
-            float(entry.get("upper", hi)),
-            bool(entry.get("fixed", False)),
-        )
-    return node, param_state

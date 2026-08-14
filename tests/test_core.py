@@ -1,6 +1,6 @@
 """Unit and regression tests for the core package.
 
-Run with the project environment:
+Run with the project environment from the project root:
 
     python -m unittest discover -s tests -v
 
@@ -9,24 +9,25 @@ The regression tests fit ``dataset/4 13'43 1.3D(1).txt`` and compare against
 and initial values at the reported parameters).
 """
 
-import json
-import tempfile
+import sys
 import unittest
 from pathlib import Path
 
 import numpy as np
-
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from core import (CircuitElement, CircuitNode, Connection, ElementType,
-                  FitConfig, PREDEFINED_MODELS, WeightSpec, element_impedance,
-                  fit_impedance, goodness_of_fit, load_circuit_file,
-                  load_impedance_data, save_circuit_file, save_fit_curve,
-                  parallel)
+import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DATA_FILE = next((PROJECT_ROOT / "dataset").glob("*.txt"))
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from core import (CircuitElement, CircuitNode, Connection, ElementType,
+                  FitConfig, PREDEFINED_MODELS, WeightSpec, circuit_to_expression,
+                  element_impedance, fit_impedance, goodness_of_fit,
+                  load_circuit_file, load_impedance_data, parallel,
+                  parse_circuit_expression, read_result_file, render_circuit,
+                  save_circuit_file, save_fit_curve, write_result_file,
+                  CircuitFileError)
+from core.circuitio import DEFAULT_CIRCUIT_DIR
+
 DATA_FILE = [p for p in (PROJECT_ROOT / "dataset").glob("*.txt")
              if p.name != "res.txt"][0]
 
@@ -44,6 +45,8 @@ REF_SSR = 2.1838e+04
 REF_RMSE = 1.2489e+01
 REF_REL = 0.12316153
 REF_N = 70
+
+TMP = PROJECT_ROOT / "tmp" / "test_out"
 
 
 class TestElements(unittest.TestCase):
@@ -131,39 +134,125 @@ class TestCircuit(unittest.TestCase):
         sub.add(CircuitElement(ElementType.CAPACITOR, "C1"))
         sub.add(CircuitElement(ElementType.RESISTOR, "R2"), Connection.PARALLEL)
         root.add(sub, Connection.SERIES)
-        self.assertEqual(root.to_string(), "R1 - (C1 || R2)")
+        self.assertEqual(root.to_string(), "R1 + (C1 || R2)")
 
-    def test_json_file_round_trip(self):
-        root = CircuitNode()
-        root.add(CircuitElement(ElementType.RESISTOR, "R1"))
-        sub = CircuitNode()
-        sub.add(CircuitElement(ElementType.CPE, "Q1"))
-        sub.add(CircuitElement(ElementType.RESISTOR, "R2"), Connection.PARALLEL)
-        root.add(sub, Connection.SERIES)
-        state = {"R1_R": (25.0, 0.0, 1e3, True),
-                 "Q1_Q": (1e-6, 1e-20, 0.1, False)}
+    def test_netlist_reduction(self):
+        """Wire netlist -> series/parallel tree (as the graphical editor)."""
+        from core import (build_circuit_from_netlist, element_terminal,
+                          port_terminal)
+        elements = {"R1": CircuitElement(ElementType.RESISTOR, "R1"),
+                    "R2": CircuitElement(ElementType.RESISTOR, "R2"),
+                    "C1": CircuitElement(ElementType.CAPACITOR, "C1")}
+        wires = [
+            (port_terminal("P1"), element_terminal("R1", "left")),
+            (element_terminal("R1", "right"), element_terminal("R2", "left")),
+            (element_terminal("R2", "left"), element_terminal("C1", "left")),
+            (element_terminal("R1", "right"), element_terminal("C1", "left")),
+            (element_terminal("R2", "right"), element_terminal("C1", "right")),
+            (element_terminal("R2", "right"), port_terminal("P2")),
+        ]
+        node = build_circuit_from_netlist(elements, wires, ["P1", "P2"])
+        f = np.array([1e3])
+        w = 2 * np.pi * f
+        Z = node.impedance(f, {"R1_R": 10.0, "R2_R": 100.0, "C1_C": 1e-6})
+        Z_ref = 10.0 + parallel(100.0 + 0j, 1.0 / (1j * w * 1e-6))
+        np.testing.assert_allclose(Z, Z_ref, rtol=1e-12)
 
-        with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / "circuit.json"
-            save_circuit_file(path, root, state)
-            node2, state2 = load_circuit_file(path)
-            # raw JSON must be the documented format
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(payload["format"], "impedance-circuit")
+    def test_netlist_requires_two_ports(self):
+        from core import build_circuit_from_netlist
+        elements = {"R1": CircuitElement(ElementType.RESISTOR, "R1")}
+        with self.assertRaises(ValueError):
+            build_circuit_from_netlist(elements, [], ["P1"])
 
-        self.assertEqual(node2.to_string(), "R1 - (Q1 || R2)")
+
+class TestCircuitFile(unittest.TestCase):
+    """The human-editable .ckt template format."""
+
+    def setUp(self):
+        TMP.mkdir(parents=True, exist_ok=True)
+
+    def test_expression_precedence(self):
+        # parallel binds tighter than series: "R1 + C1 || R2" = R1 + (C1||R2)
+        types = {"R1": ElementType.RESISTOR, "C1": ElementType.CAPACITOR,
+                 "R2": ElementType.RESISTOR}
+        node = parse_circuit_expression("R1 + C1 || R2", types)
+        f = np.array([1e3])
+        w = 2 * np.pi * f
+        Z = node.impedance(f, {"R1_R": 10.0, "C1_C": 1e-6, "R2_R": 100.0})
+        Z_ref = 10.0 + parallel(1.0 / (1j * w * 1e-6), 100.0 + 0j)
+        np.testing.assert_allclose(Z, Z_ref, rtol=1e-12)
+
+    def test_expression_errors(self):
+        types = {"R1": ElementType.RESISTOR, "C1": ElementType.CAPACITOR}
+        with self.assertRaises(CircuitFileError):  # undeclared element
+            parse_circuit_expression("R1 + R9", types)
+        with self.assertRaises(CircuitFileError):  # unused declaration
+            parse_circuit_expression("R1", types)
+        with self.assertRaises(CircuitFileError):  # used twice
+            parse_circuit_expression("R1 || R1 + C1", types)
+        with self.assertRaises(CircuitFileError):  # syntax error
+            parse_circuit_expression("R1 +", types)
+        with self.assertRaises(CircuitFileError):  # unbalanced parens
+            parse_circuit_expression("(R1 + C1", types)
+
+    def test_round_trip(self):
+        types = {"R1": ElementType.RESISTOR, "Q1": ElementType.CPE,
+                 "R2": ElementType.RESISTOR}
+        node = parse_circuit_expression("R1 + (Q1 || R2)", types)
+        state = {"R1_R": (25.0, 0.0, 1e3, True), "Q1_Q": (1e-6, 1e-20, 0.1, False)}
+        path = TMP / "roundtrip.ckt"
+        save_circuit_file(path, node, state, name="test circuit",
+                          description="round trip")
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("R1 + (Q1 || R2)", text)
+        node2, state2 = load_circuit_file(path)
+        self.assertEqual(circuit_to_expression(node2), "R1 + (Q1 || R2)")
         self.assertEqual(state2["R1_R"], (25.0, 0.0, 1e3, True))
         self.assertEqual(state2["Q1_Q"], (1e-6, 1e-20, 0.1, False))
-        # missing entries fall back to defaults
-        self.assertEqual(state2["Q1_n"][0], 0.8)
+        self.assertEqual(state2["Q1_n"][0], 0.8)  # default for omitted param
 
         f = np.logspace(0, 5, 11)
         params = {k: v[0] for k, v in state2.items()}
-        np.testing.assert_allclose(root.impedance(f, params),
+        np.testing.assert_allclose(node.impedance(f, params),
                                    node2.impedance(f, params), rtol=1e-12)
+
+    def test_shorthand_parameter_value(self):
+        path = TMP / "shorthand.ckt"
+        path.write_text(
+            "elements:\n  R1: R\n  C1: C\n"
+            "circuit: \"R1 + C1\"\n"
+            "parameters:\n  R1_R: 42\n",
+            encoding="utf-8")
+        node, state = load_circuit_file(path)
+        self.assertEqual(state["R1_R"][0], 42.0)
+        self.assertEqual(state["C1_C"][0], 1e-6)  # element default
+
+    def test_bundled_default_circuits(self):
+        """src/circuit/classic.ckt and extended.ckt must match the
+        predefined models at the default parameter values."""
+        f = np.logspace(0, 6, 25)
+        for name in ("classic", "extended"):
+            node, state = load_circuit_file(DEFAULT_CIRCUIT_DIR / f"{name}.ckt")
+            params = {k: v[0] for k, v in state.items()}
+            model = PREDEFINED_MODELS[name]
+            np.testing.assert_allclose(
+                node.impedance(f, params),
+                model.func(f, *model.defaults), rtol=1e-10)
+
+    def test_render_circuit(self):
+        node, _ = load_circuit_file(DEFAULT_CIRCUIT_DIR / "classic.ckt")
+        art = render_circuit(node)
+        for name in ("[Rs]", "[Rct]", "[Qg]", "[Rrec]", "[Qmu]"):
+            self.assertIn(name, art)
+        lines = art.splitlines()
+        self.assertGreaterEqual(len(lines), 3)
+        self.assertTrue(all(len(line) == len(lines[0]) for line in lines))
 
 
 class TestDataIO(unittest.TestCase):
+    def setUp(self):
+        TMP.mkdir(parents=True, exist_ok=True)
+
     def test_load_dataset(self):
         freq, Z = load_impedance_data(DATA_FILE)
         self.assertEqual(freq.size, REF_N)
@@ -173,28 +262,25 @@ class TestDataIO(unittest.TestCase):
         self.assertAlmostEqual(Z[0].imag, -4.259e0, places=4)
 
     def test_3col_file(self):
-        with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / "d.txt"
-            path.write_text("freq re im\n1.0 10.0 -5.0\n2.0 11.0 -6.0\n",
-                            encoding="utf-8")
-            freq, Z = load_impedance_data(path)
-            np.testing.assert_allclose(freq, [1.0, 2.0])
-            np.testing.assert_allclose(Z.imag, [-5.0, -6.0])
+        path = TMP / "d3.txt"
+        path.write_text("freq re im\n1.0 10.0 -5.0\n2.0 11.0 -6.0\n",
+                        encoding="utf-8")
+        freq, Z = load_impedance_data(path)
+        np.testing.assert_allclose(freq, [1.0, 2.0])
+        np.testing.assert_allclose(Z.imag, [-5.0, -6.0])
 
     def test_rejects_bad_file(self):
-        with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / "d.txt"
-            path.write_text("no data here\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                load_impedance_data(path)
+        path = TMP / "bad.txt"
+        path.write_text("no data here\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_impedance_data(path)
 
     def test_save_fit_curve(self):
-        with tempfile.TemporaryDirectory() as td:
-            path = Path(td) / "curve.txt"
-            save_fit_curve(path, np.array([1.0]), np.array([3 + 4j]))
-            freq, Z = load_impedance_data(path)
-            np.testing.assert_allclose(freq, [1.0])
-            np.testing.assert_allclose(Z, [3 + 4j])
+        path = TMP / "curve.txt"
+        save_fit_curve(path, np.array([1.0]), np.array([3 + 4j]))
+        freq, Z = load_impedance_data(path)
+        np.testing.assert_allclose(freq, [1.0])
+        np.testing.assert_allclose(Z, [3 + 4j])
 
 
 class TestFitting(unittest.TestCase):
@@ -257,16 +343,40 @@ class TestFitting(unittest.TestCase):
         self.assertIsNone(m["WSSR"])
 
     def test_predefined_classic_matches_circuit(self):
-        """The predefined classic model and the equivalent custom circuit
-        must evaluate identically."""
-        from core import load_circuit_file
-        node, state = load_circuit_file(PROJECT_ROOT / "examples"
-                                        / "classic_equivalent.json")
-        params = {k: v[0] for k, v in state.items()}
+        """The predefined classic model and the bundled classic.ckt must
+        evaluate identically (checked at the reference parameters)."""
+        node, state = load_circuit_file(DEFAULT_CIRCUIT_DIR / "classic.ckt")
+        rename = {"Rs_R": "R_s", "Rct_R": "R_ct", "Qg_Q": "C_g",
+                  "Qg_n": "n_g", "Rrec_R": "R_rec", "Qmu_Q": "C_mu",
+                  "Qmu_n": "n_mu"}
+        params = {}
+        for key, ref_name in rename.items():
+            params[key] = REF_PARAMS[ref_name][0]
         vals = [REF_PARAMS[n][0] for n in self.model.param_names]
         np.testing.assert_allclose(
             node.impedance(self.freq, params),
             self.model.func(self.freq, *vals), rtol=1e-10)
+
+    def test_result_file_round_trip(self):
+        p0 = [REF_PARAMS[n][0] for n in self.model.param_names]
+        res = self._fit(p0)
+        TMP.mkdir(parents=True, exist_ok=True)
+        path = TMP / "result.yaml"
+        write_result_file(path, res, list(self.model.units),
+                          data_file=str(DATA_FILE), model="classic",
+                          weighting="data-modulus", method="trf")
+        payload = read_result_file(path)
+        self.assertEqual(payload["format"], "impedance-fit-result")
+        self.assertEqual(payload["model"], "classic")
+        self.assertTrue(payload["converged"])
+        self.assertAlmostEqual(payload["parameters"]["R_s"]["value"],
+                               REF_PARAMS["R_s"][0], delta=0.1)
+        self.assertAlmostEqual(payload["metrics"]["SSR"], REF_SSR,
+                               delta=REF_SSR * 1e-3)
+        # file must be plain human-readable YAML
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["parameters"]["n_mu"]["unit"] if "unit" in
+                         raw["parameters"]["n_mu"] else "", "")
 
 
 if __name__ == "__main__":

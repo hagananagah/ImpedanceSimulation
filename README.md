@@ -1,0 +1,180 @@
+# Impedance Simulation
+
+EIS (electrochemical impedance spectroscopy) fitting and simulation tool,
+refactored from a single-file script into a UI-independent core with two
+entry points (CLI and GUI).
+
+## Layout
+
+```
+├── main.py            # CLI entry point
+├── gui.py             # GUI entry point (tkinter)
+├── src/
+│   ├── core/          # UI-independent logic (no GUI/framework imports)
+│   │   ├── elements.py    # element impedances: R, C, L, CPE(Q), W, WF
+│   │   ├── circuit.py     # ordered series/parallel circuit tree
+│   │   ├── circuitio.py   # human-editable .ckt circuit template files
+│   │   ├── ascii.py       # terminal (ASCII art) circuit renderer
+│   │   ├── netlist.py     # series-parallel reduction from a wire netlist
+│   │   ├── models.py      # predefined models + quick-fit presets
+│   │   ├── dataio.py      # spectrum files, text report, YAML result files
+│   │   └── fitting.py     # least_squares driver, weighting, covariance
+│   ├── ui/
+│   │   ├── cli.py         # argparse CLI (behind main.py)
+│   │   ├── app.py         # tkinter main window (behind gui.py)
+│   │   ├── param_table.py # shared parameter table widget
+│   │   ├── text_editor.py # text circuit editor
+│   │   ├── graph_editor.py# graphical circuit editor (canvas + wiring)
+│   │   └── plotting.py    # shared Nyquist/Bode + residual figures
+│   └── circuit/       # default circuit templates (.ckt)
+│       ├── classic.ckt
+│       └── extended.ckt
+├── tests/             # unit + regression tests (unittest, no deps)
+├── tmp/               # scratch files
+├── dataset/           # example spectrum + reference fit (not in git)
+└── old/               # legacy single-file version (not in git)
+```
+
+## Environment
+
+Conda environment `ImpedanceSimulation`:
+
+```
+conda create -n ImpedanceSimulation python numpy scipy matplotlib pyyaml
+```
+
+## CLI usage
+
+```
+# fit the classic model to a data file, show plots
+python main.py --file data.txt --plot
+
+# fit a custom circuit template, override/fix parameters, save everything
+python main.py --file data.txt --circuit classic \
+    --param Rs_R=30 --param Rct_R=350 --fix Rs_R \
+    --weight modulus --weight-base data --method trf \
+    --save-plot fit.png --export fit_curve.txt \
+    --output report.txt --result result.yaml
+
+# draw the circuit diagram in the terminal
+python main.py --circuit extended --draw
+
+# simulate instead of fitting (no data file needed)
+python main.py --model classic --simulate --fmin 1e-1 --fmax 1e6 \
+    --param R_s=30 --save-plot sim.png
+```
+
+`--circuit` accepts a path or a bare name resolved in `src/circuit/`.
+Data files have 3 (`freq Re(Z) Im(Z)`) or 5 columns (extra `|Z| phase`
+ignored); header lines are skipped.
+
+## GUI usage
+
+```
+python gui.py
+```
+
+Features: multi-file data pool; predefined models (classic / extended) or a
+custom circuit built in the text or graphical editor; fit settings (method,
+max iterations, weighting); run fit / apply result to initial values /
+export result (YAML) or fit curve (txt) / residual plot; circuit template
+save/load (`.ckt`, graphical editor templates also keep the canvas layout);
+drag a frequency range on the Bode plot for a region pre-fit with small
+preset circuits; model simulation.
+
+## Circuit template files (.ckt)
+
+Human-editable YAML-subset files. A circuit file contains only the reusable
+circuit — never measurement data or fit results:
+
+```yaml
+name: classic
+description: "Rs + (Rct || Qg) + (Rrec || Qmu)"
+
+elements:            # name -> type code: R, C, L, Q (CPE), W, WF
+  Rs: R
+  Rct: R
+  Qg: Q
+  Rrec: R
+  Qmu: Q
+
+circuit: "Rs + (Rct || Qg) + (Rrec || Qmu)"
+  # '+' series, '||' parallel (binds tighter), '(...)' groups
+
+parameters:          # optional; element defaults apply when omitted
+  Rs_R: 10           # shorthand: initial value only
+  Qg_Q: {value: 1.0e-8, lower: 1.0e-20, upper: 0.1}
+  Qg_n: {value: 0.9, lower: 0.5, upper: 1.0, fixed: false}
+```
+
+Fit results are written to separate human-readable YAML files
+(`--result`, or the GUI export dialog): data file, model/circuit reference,
+settings, parameter values with 1-sigma uncertainties, and goodness-of-fit
+metrics.
+
+## Element impedance formulas
+
+| Element | Code | Impedance |
+|---|---|---|
+| Resistor | R  | `R` |
+| Capacitor | C | `1/(jωC)` |
+| Inductor | L | `jωL` |
+| CPE | Q | `1/(Q(jω)^n)` |
+| Warburg (semi-infinite) | W | `σ(1-j)/√ω` |
+| Warburg (finite, open) | WF | `tanh(B√(jω))/(Y0√(jω))` |
+
+with angular frequency `ω = 2πf`. Frequencies must be strictly positive
+(the legacy code added a small epsilon inside square roots instead, which
+distorts the low-frequency response).
+
+## Weighting schemes
+
+The residual at each frequency is split into real/imag parts and scaled by
+`sqrt(w)`, minimizing `Σ w·|Z_exp − Z_calc|²`:
+
+- `unit`: w = 1
+- `proportional`: w = 1/|Z|
+- `modulus`: w = 1/|Z|² (default; the classic modulus weighting)
+
+The base `|Z|` is taken from the measured data (default) or re-evaluated
+from the current model (`--weight-base model`).
+
+Reported SSR/RMSE/relative-RMSE are always **unweighted** so results stay
+comparable across weighting schemes (the legacy tool labelled the
+unweighted sum "WSSR"; the weighted sum is reported separately as WSSR).
+
+Parameter uncertainties use the covariance estimate of
+`scipy.optimize.curve_fit` (SVD of the Jacobian, scaled by
+`s_sq = SSR_w/dof`, `dof = 2N − n_free`). The legacy code inverted `JᵀJ`
+directly, which is numerically singular for typical EIS parameter scalings
+(C ~ 1e-8 next to R ~ 1e3); the SVD form is robust and reproduces the
+reference uncertainties of `dataset/res.txt`.
+
+## Tests
+
+```
+python -m unittest discover -s tests -v
+```
+
+Covers element formulas, circuit tree evaluation, the .ckt file format
+(round trip, precedence, error handling), the ASCII renderer, data loading,
+fitting (fixed parameters, metrics), the YAML result file, and a regression
+test that reproduces `dataset/res.txt` from `dataset/4 13'43 1.3D(1).txt`.
+
+## Notes on the legacy version
+
+The original single-file program is kept in `old/` for reference. Known
+issues fixed by the refactor:
+
+- `inv(JᵀJ)` covariance was numerically unstable (see above).
+- The metric labelled "weighted SSR" was actually unweighted.
+- Circuit nodes kept elements and sub-circuits in two separate lists, so
+  connections could silently go out of sync; the new tree stores ordered
+  children with exactly `n−1` validated connections.
+- Warburg square roots contained a `+1e-12` epsilon; frequencies are now
+  required to be positive instead.
+- The "Special" weighting option silently fell back to unit weighting;
+  removed.
+- Quick-fit presets allowed negative resistances; all lower bounds are
+  now 0.
+- The plotting phase axis and Nyquist/Bode behaviour are unchanged.
