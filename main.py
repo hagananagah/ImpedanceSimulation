@@ -1,6 +1,10 @@
 #!/usr/bin/env python
 """Impedance Simulation - command line entry point.
 
+Without arguments an interactive shell is started (load/fit/plot/help/...):
+
+    python main.py
+
 Examples
 --------
 Fit the classic model to a data file and show the plots:

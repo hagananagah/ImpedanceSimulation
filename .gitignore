@@ -1,6 +1,7 @@
 dataset/
 old/
 tmp/
+.venv/
 __pycache__/
 *.pyc
 build/

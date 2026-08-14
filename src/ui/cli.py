@@ -151,6 +151,11 @@ def _apply_overrides(param_names, param_state, args):
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        # no arguments: enter the interactive shell (load/fit/plot/help/...)
+        from .shell import main as shell_main
+        return shell_main()
     args = build_parser().parse_args(argv)
 
     # ---------------------------------------------------------------- model

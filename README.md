@@ -7,8 +7,12 @@ entry points (CLI and GUI).
 ## Layout
 
 ```
-├── main.py            # CLI entry point
+├── main.py            # CLI entry point (no args -> interactive shell)
 ├── gui.py             # GUI entry point (tkinter)
+├── setup.bat / setup.sh   # create .venv and install requirements.txt
+├── cli.bat / cli.sh       # terminal launcher
+├── gui.bat / gui.sh       # GUI launcher
+├── requirements.txt
 ├── src/
 │   ├── core/          # UI-independent logic (no GUI/framework imports)
 │   │   ├── elements.py    # element impedances: R, C, L, CPE(Q), W, WF
@@ -20,7 +24,8 @@ entry points (CLI and GUI).
 │   │   ├── dataio.py      # spectrum files, text report, YAML result files
 │   │   └── fitting.py     # least_squares driver, weighting, covariance
 │   ├── ui/
-│   │   ├── cli.py         # argparse CLI (behind main.py)
+│   │   ├── cli.py         # argparse one-shot CLI (behind main.py)
+│   │   ├── shell.py       # interactive terminal shell (no-arg main.py)
 │   │   ├── app.py         # tkinter main window (behind gui.py)
 │   │   ├── param_table.py # shared parameter table widget
 │   │   ├── text_editor.py # text circuit editor
@@ -37,13 +42,54 @@ entry points (CLI and GUI).
 
 ## Environment
 
-Conda environment `ImpedanceSimulation`:
+Easiest: run the setup script, which creates a local `.venv` virtual
+environment in this folder and installs everything from
+`requirements.txt`:
 
 ```
-conda create -n ImpedanceSimulation python numpy scipy matplotlib pyyaml
+setup.bat        (Windows)
+./setup.sh       (Git Bash / Linux / macOS)
 ```
+
+Then start the program with the launcher scripts:
+
+```
+cli.bat          (Windows)  ./cli.sh   (elsewhere)  -> terminal
+gui.bat          (Windows)  ./gui.sh   (elsewhere)  -> GUI
+```
+
+A conda environment works too (`conda create -n ImpedanceSimulation
+python numpy scipy matplotlib pyyaml`); invoke `python main.py` /
+`python gui.py` with that environment active.
 
 ## CLI usage
+
+Without arguments the CLI starts an **interactive shell** that stays
+resident and waits for commands — like a small program of its own:
+
+```
+$ python main.py
+impedance> load "dataset/sample.txt"     # load data (wildcards ok)
+impedance> circuit classic               # load a circuit (.ckt or bare name)
+impedance> params                        # show the parameter table
+impedance> param Rs_R 30                 # set an initial value
+impedance> fix Rs_R                      # hold a parameter during fitting
+impedance> range 10 1e4                  # restrict the fit range
+impedance> fit                           # run the fit
+impedance> plot                          # Nyquist/Bode window
+impedance> saveplot fit.png              # save the figure
+impedance> export result.yaml            # human-readable fit result file
+impedance> simulate 0.01 1e6 200         # simulate instead of fitting
+impedance> help                          # list all commands
+impedance> exit
+```
+
+Other shell commands: `list` / `use` / `drop` manage several loaded data
+sets, `draw` prints the ASCII circuit diagram, `bounds` / `free`,
+`weight`, `method`, `maxfev`, `apply` (fitted values -> initial values),
+`result`, `residuals`, `status`.
+
+With arguments the CLI runs one-shot and exits:
 
 ```
 # fit the classic model to a data file, show plots
@@ -71,7 +117,7 @@ ignored); header lines are skipped.
 ## GUI usage
 
 ```
-python gui.py
+python gui.py       (or gui.bat / gui.sh)
 ```
 
 Features: the plot is the main window body; a left sidebar holds everything
