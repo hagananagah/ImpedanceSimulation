@@ -238,8 +238,18 @@ class GraphicalCircuitEditor(tk.Frame):
 
     # ------------------------------------------------------------------ widgets
     def _create_widgets(self):
+        # Grid, because pack only clips the LAST-packed slave on a deficit:
+        # with weights, the canvas row and the parameter table share the
+        # shrink proportionally while the fixed toolbar row always keeps
+        # its height (the table has its own scrollbar).
+        self.rowconfigure(0, weight=1)   # canvas row: flexible
+        self.rowconfigure(1, weight=0)   # toolbar row: fixed
+        self.rowconfigure(2, weight=1)   # parameter table: flexible
+        self.columnconfigure(0, weight=0)  # library: fixed
+        self.columnconfigure(1, weight=1)  # canvas: flexible
+
         lib_frame = ttk.LabelFrame(self, text="Library", width=sc(64))
-        lib_frame.pack(side=tk.LEFT, fill=tk.Y, padx=3, pady=3)
+        lib_frame.grid(row=0, column=0, sticky="ns", padx=3, pady=3)
         lib_frame.pack_propagate(False)
 
         for label, elem_type in ELEMENT_BUTTONS:
@@ -250,17 +260,14 @@ class GraphicalCircuitEditor(tk.Frame):
         tk.Button(lib_frame, text="o", width=3,
                   command=self.add_port).pack(pady=2)
 
-        right_frame = ttk.Frame(self)
-        right_frame.pack(side=tk.RIGHT, expand=True, fill=tk.BOTH)
-
-        canvas_frame = ttk.Frame(right_frame)
-        canvas_frame.pack(expand=True, fill=tk.BOTH)
+        canvas_frame = ttk.Frame(self)
+        canvas_frame.grid(row=0, column=1, sticky="nsew")
         self.canvas = tk.Canvas(canvas_frame, bg="white",
                                 width=sc(380), height=sc(220))
         self.canvas.pack(expand=True, fill=tk.BOTH)
 
-        toolbar = ttk.Frame(right_frame)
-        toolbar.pack(fill=tk.X)
+        toolbar = ttk.Frame(self)
+        toolbar.grid(row=1, column=0, columnspan=2, sticky="ew")
         ttk.Button(toolbar, text="Delete selected",
                    command=self.delete_selected).pack(side=tk.LEFT, padx=2)
         ttk.Button(toolbar, text="Clear all",
@@ -270,7 +277,7 @@ class GraphicalCircuitEditor(tk.Frame):
         self.mode_label.pack(side=tk.LEFT, padx=10)
 
         table_frame = ttk.LabelFrame(self, text="Element parameters")
-        table_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True,
+        table_frame.grid(row=2, column=0, columnspan=2, sticky="nsew",
                          padx=5, pady=5)
         self.param_table = ParamTable(table_frame)
         self.param_table.pack(fill=tk.BOTH, expand=True)

@@ -40,8 +40,15 @@ class ImpedanceFitApp:
         # apply display scaling first: every fixed pixel size below uses sc()
         self.scale = display_scale(root)
         self.root.title("Impedance Fitting Tool")
-        self.root.geometry(f"{sc(1600)}x{sc(950)}")
-        self.root.minsize(sc(1250), sc(750))
+        # never request more than the screen holds (high-DPI scaling on a
+        # small display would otherwise make Windows clamp the window and
+        # clip the bottom of the layout)
+        scr_w, scr_h = (self.root.winfo_screenwidth(),
+                        self.root.winfo_screenheight())
+        win_w = min(sc(1600), scr_w - 20)
+        win_h = min(sc(950), scr_h - 70)
+        self.root.geometry(f"{win_w}x{win_h}")
+        self.root.minsize(min(sc(1250), win_w), min(sc(750), win_h))
 
         # data pool: name -> (freq, Z)
         self.data_sets: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
@@ -140,6 +147,27 @@ class ImpedanceFitApp:
                      width=7).grid(row=1, column=3, padx=2, pady=2,
                                    sticky=tk.W)
 
+        # action buttons: pack FIRST at the bottom of the sidebar.  Tk's
+        # packer clips later-packed widgets when space runs out, so the
+        # flexible notebook must come after everything that has to stay.
+        btn_frame = ttk.Frame(sidebar)
+        btn_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(4, 0))
+        buttons = [
+            ("Run fit", self.run_fit),
+            ("Apply result", self.apply_result_to_initial),
+            ("Export curve", self.export_results),
+            ("Residuals", self.show_residual_window),
+            ("Save circuit", self.save_template),
+            ("Load circuit", self.load_template),
+            ("Region pre-fit", self.start_region_select),
+            ("Simulate", self.run_simulation),
+        ]
+        for i, (label, cmd) in enumerate(buttons):
+            ttk.Button(btn_frame, text=label, command=cmd).grid(
+                row=i // 4, column=i % 4, padx=2, pady=2, sticky=(tk.W, tk.E))
+        for col in range(4):
+            btn_frame.columnconfigure(col, weight=1)
+
         # editor notebook (fills the rest of the sidebar)
         left_notebook = ttk.Notebook(sidebar)
         left_notebook.pack(fill=tk.BOTH, expand=True, pady=(0, 4))
@@ -169,42 +197,12 @@ class ImpedanceFitApp:
         self._synced = {"text": self.text_editor.version,
                         "graph": self.graph_editor.version}
 
-        # action buttons
-        btn_frame = ttk.Frame(sidebar)
-        btn_frame.pack(fill=tk.X)
-        buttons = [
-            ("Run fit", self.run_fit),
-            ("Apply result", self.apply_result_to_initial),
-            ("Export curve", self.export_results),
-            ("Residuals", self.show_residual_window),
-            ("Save circuit", self.save_template),
-            ("Load circuit", self.load_template),
-            ("Region pre-fit", self.start_region_select),
-            ("Simulate", self.run_simulation),
-        ]
-        for i, (label, cmd) in enumerate(buttons):
-            ttk.Button(btn_frame, text=label, command=cmd).grid(
-                row=i // 4, column=i % 4, padx=2, pady=2, sticky=(tk.W, tk.E))
-        for col in range(4):
-            btn_frame.columnconfigure(col, weight=1)
-
         # ---- right side: plot (main body) + compact results strip
-        plot_frame = ttk.LabelFrame(right, text="4. Plots", padding=4)
-        plot_frame.pack(fill=tk.BOTH, expand=True)
-        plot_inner = ttk.Frame(plot_frame)
-        plot_inner.pack(fill=tk.BOTH, expand=True)
-        self.fig = Figure(figsize=(8, 5), dpi=sc(100))
-        self.canvas = FigureCanvasTkAgg(self.fig, master=plot_inner)
-        self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
-        self.toolbar = NavigationToolbar2Tk(self.canvas, plot_inner)
-        self.toolbar.update()
-        self.status_label = ttk.Label(plot_inner, text="Ready",
-                                      foreground="blue")
-        self.status_label.pack(anchor=tk.W, padx=5, pady=2)
-
-        # 5. results (compact strip at the bottom)
+        # The results strip packs FIRST at the bottom: Tk's packer clips
+        # later-packed widgets when space runs out, so the plot must come
+        # last and be the area that shrinks.
         result_frame = ttk.LabelFrame(right, text="5. Fit results", padding=4)
-        result_frame.pack(fill=tk.X, pady=(4, 0))
+        result_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(4, 0))
         text_frame = ttk.Frame(result_frame)
         text_frame.pack(fill=tk.BOTH, expand=True)
         self.result_text = tk.Text(text_frame, height=6, wrap=tk.WORD,
@@ -214,6 +212,26 @@ class ImpedanceFitApp:
         self.result_text.configure(yscrollcommand=scrollbar.set)
         self.result_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+        plot_frame = ttk.LabelFrame(right, text="4. Plots", padding=4)
+        plot_frame.pack(fill=tk.BOTH, expand=True)
+        plot_inner = ttk.Frame(plot_frame)
+        plot_inner.pack(fill=tk.BOTH, expand=True)
+        self.fig = Figure(figsize=(8, 5), dpi=sc(100))
+        self.canvas = FigureCanvasTkAgg(self.fig, master=plot_inner)
+        # a small requested size lets the canvas shrink in tight windows;
+        # the figure follows the actual widget size via <Configure>
+        plot_widget = self.canvas.get_tk_widget()
+        plot_widget.configure(width=sc(480), height=sc(300))
+        self.toolbar = NavigationToolbar2Tk(self.canvas, plot_inner,
+                                            pack_toolbar=False)
+        self.toolbar.update()
+        self.status_label = ttk.Label(plot_inner, text="Ready",
+                                      foreground="blue")
+        # status at the very bottom, toolbar above it, canvas fills the rest
+        self.status_label.pack(side=tk.BOTTOM, fill=tk.X, padx=5)
+        self.toolbar.pack(side=tk.BOTTOM, fill=tk.X)
+        plot_widget.pack(fill=tk.BOTH, expand=True)
 
     # -------------------------------------------------------------- data pool
     def load_files(self):
@@ -775,7 +793,9 @@ class ImpedanceFitApp:
         if self._region_rect is not None:
             self._region_rect.remove()
             self._region_rect = None
-        self.toolbar.pack(side=tk.BOTTOM, fill=tk.X)
+        # re-insert before the canvas so the packer keeps its priority
+        self.toolbar.pack(side=tk.BOTTOM, fill=tk.X,
+                          before=self.canvas.get_tk_widget())
         self.status_label.config(text="Ready")
 
     def _on_region_selected(self, xmin, xmax):
