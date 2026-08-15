@@ -25,6 +25,7 @@ from core import (CUSTOM_MODEL_KEY, CUSTOM_MODEL_LABEL, DEFAULT_CIRCUIT_DIR,
                   write_result_file)
 from .plotting import make_nyquist_bode_figure, make_residual_figure
 
+from .dpi import display_scale, enable_dpi_awareness, sc
 from .graph_editor import GraphicalCircuitEditor
 from .param_table import ParamTable
 from .text_editor import CircuitTextEditor
@@ -36,9 +37,11 @@ MODEL_LABELS = ([(m.label, key) for key, m in PREDEFINED_MODELS.items()]
 class ImpedanceFitApp:
     def __init__(self, root):
         self.root = root
+        # apply display scaling first: every fixed pixel size below uses sc()
+        self.scale = display_scale(root)
         self.root.title("Impedance Fitting Tool")
-        self.root.geometry("1600x950")
-        self.root.minsize(1250, 750)
+        self.root.geometry(f"{sc(1600)}x{sc(950)}")
+        self.root.minsize(sc(1250), sc(750))
 
         # data pool: name -> (freq, Z)
         self.data_sets: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
@@ -72,7 +75,7 @@ class ImpedanceFitApp:
         self.root.rowconfigure(0, weight=1)
 
         # ---- left sidebar: all controls; right: plot is the main body
-        sidebar = ttk.Frame(self.root, width=470, padding=6)
+        sidebar = ttk.Frame(self.root, width=sc(470), padding=6)
         sidebar.pack(side=tk.LEFT, fill=tk.Y)
         sidebar.pack_propagate(False)
 
@@ -190,7 +193,7 @@ class ImpedanceFitApp:
         plot_frame.pack(fill=tk.BOTH, expand=True)
         plot_inner = ttk.Frame(plot_frame)
         plot_inner.pack(fill=tk.BOTH, expand=True)
-        self.fig = Figure(figsize=(8, 5), dpi=100)
+        self.fig = Figure(figsize=(8, 5), dpi=sc(100))
         self.canvas = FigureCanvasTkAgg(self.fig, master=plot_inner)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         self.toolbar = NavigationToolbar2Tk(self.canvas, plot_inner)
@@ -578,10 +581,11 @@ class ImpedanceFitApp:
             messagebox.showinfo("Info", "No fit result yet; run a fit first.")
             return
         freq, Z_exp = self.current_data
-        fig = make_residual_figure(freq, Z_exp, self.fit_result.Z_fit)
+        fig = make_residual_figure(freq, Z_exp, self.fit_result.Z_fit,
+                                   dpi=sc(100))
         win = tk.Toplevel(self.root)
         win.title("Residuals")
-        win.geometry("800x500")
+        win.geometry(f"{sc(800)}x{sc(500)}")
         canvas = FigureCanvasTkAgg(fig, master=win)
         canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         NavigationToolbar2Tk(canvas, win)
@@ -787,7 +791,7 @@ class ImpedanceFitApp:
     def _show_preset_circuit_dialog(self, indices):
         dialog = tk.Toplevel(self.root)
         dialog.title("Select preset circuit")
-        dialog.geometry("300x400")
+        dialog.geometry(f"{sc(300)}x{sc(400)}")
         dialog.transient(self.root)
         dialog.grab_set()
         ttk.Label(dialog, text="Circuit type:").pack(pady=10)
@@ -848,7 +852,7 @@ class ImpedanceFitApp:
 
         dialog = tk.Toplevel(self.root)
         dialog.title("Parameter mapping")
-        dialog.geometry("560x320")
+        dialog.geometry(f"{sc(560)}x{sc(320)}")
         dialog.transient(self.root)
         dialog.grab_set()
 
@@ -919,6 +923,7 @@ class ImpedanceFitApp:
 
 
 def main():
+    enable_dpi_awareness()  # must run before the first window is created
     root = tk.Tk()
     ImpedanceFitApp(root)
     root.mainloop()

@@ -23,6 +23,7 @@ from core import (CircuitElement, CircuitNode, Connection, ElementType,
                   port_terminal, terminal_owner)
 from core.netlist import LEFT, RIGHT, wires_for_circuit
 
+from .dpi import sc
 from .param_table import ParamTable, ParamState
 
 ELEMENT_BUTTONS = [
@@ -58,13 +59,13 @@ class PortElement:
         self.draw()
 
     def draw(self):
-        r = self.RADIUS
+        r = sc(self.RADIUS)
         self.circle = self.canvas.create_oval(
             self.x - r, self.y - r, self.x + r, self.y + r,
             fill="yellow", outline="black", width=2, tags=("port", self.id))
+        tr = sc(PORT_TERMINAL_R)
         self.terminal = self.canvas.create_oval(
-            self.x - PORT_TERMINAL_R, self.y - PORT_TERMINAL_R,
-            self.x + PORT_TERMINAL_R, self.y + PORT_TERMINAL_R,
+            self.x - tr, self.y - tr, self.x + tr, self.y + tr,
             fill="red", outline="black",
             tags=("terminal", port_terminal(self.id)))
         self.text = self.canvas.create_text(
@@ -114,7 +115,7 @@ class CanvasElement:
         self.draw()
 
     def draw(self):
-        w, h = self.WIDTH // 2, self.HEIGHT // 2
+        w, h = sc(self.WIDTH) // 2, sc(self.HEIGHT) // 2
         self.rect = self.canvas.create_rectangle(
             self.x - w, self.y - h, self.x + w, self.y + h,
             fill="lightblue", outline="black", width=2,
@@ -125,7 +126,7 @@ class CanvasElement:
         self.name_text = self.canvas.create_text(
             self.x, self.y - h - 8, text=self.id,
             font=("Arial", 8), tags=("element_name", self.id))
-        r = TERMINAL_R
+        r = sc(TERMINAL_R)
         self.term_left = self.canvas.create_oval(
             self.x - w - r, self.y - r, self.x - w + r, self.y + r,
             fill="red", outline="black",
@@ -237,7 +238,7 @@ class GraphicalCircuitEditor(tk.Frame):
 
     # ------------------------------------------------------------------ widgets
     def _create_widgets(self):
-        lib_frame = ttk.LabelFrame(self, text="Library", width=64)
+        lib_frame = ttk.LabelFrame(self, text="Library", width=sc(64))
         lib_frame.pack(side=tk.LEFT, fill=tk.Y, padx=3, pady=3)
         lib_frame.pack_propagate(False)
 
@@ -255,7 +256,7 @@ class GraphicalCircuitEditor(tk.Frame):
         canvas_frame = ttk.Frame(right_frame)
         canvas_frame.pack(expand=True, fill=tk.BOTH)
         self.canvas = tk.Canvas(canvas_frame, bg="white",
-                                width=380, height=220)
+                                width=sc(380), height=sc(220))
         self.canvas.pack(expand=True, fill=tk.BOTH)
 
         toolbar = ttk.Frame(right_frame)
@@ -344,31 +345,38 @@ class GraphicalCircuitEditor(tk.Frame):
     def _terminal_at(self, x, y):
         """Canvas item id of the terminal under the click, or None.
 
-        Candidates are found with a search halo, then verified against the
-        terminal's actual bounding box (plus a small slack) so that the
-        draggable ring of a port is not swallowed by the terminal hit zone.
+        ``x``/``y`` are CANVAS coordinates (already converted with
+        ``canvasx``/``canvasy``); window coordinates differ from them once
+        the view has been panned.  Candidates are found with a search halo,
+        then verified against the terminal's actual bounding box (plus a
+        small slack) so that the draggable ring of a port is not swallowed
+        by the terminal hit zone.
         """
+        halo = sc(CLICK_HALO)
+        slack = sc(TERMINAL_SLACK)
         for item in self.canvas.find_overlapping(
-                x - CLICK_HALO, y - CLICK_HALO, x + CLICK_HALO, y + CLICK_HALO):
+                x - halo, y - halo, x + halo, y + halo):
             if "terminal" not in self.canvas.gettags(item):
                 continue
             x0, y0, x1, y1 = self.canvas.coords(item)
-            if (x0 - TERMINAL_SLACK <= x <= x1 + TERMINAL_SLACK
-                    and y0 - TERMINAL_SLACK <= y <= y1 + TERMINAL_SLACK):
+            if (x0 - slack <= x <= x1 + slack
+                    and y0 - slack <= y <= y1 + slack):
                 return item
         return None
 
     def on_canvas_click(self, event):
         self.canvas.focus_set()
-        term_item = self._terminal_at(event.x, event.y)
+        # the canvas view may be panned: convert window to canvas coords
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        term_item = self._terminal_at(cx, cy)
         if term_item is not None:
             self._handle_terminal_click(term_item)
             return
         if self.connect_start is not None:
             self._reset_connect()
             return
-        hits = self.canvas.find_overlapping(event.x - 4, event.y - 4,
-                                            event.x + 4, event.y + 4)
+        hits = self.canvas.find_overlapping(cx - 4, cy - 4, cx + 4, cy + 4)
         for item in reversed(hits):  # topmost first
             tags = self.canvas.gettags(item)
             for tag in tags:
@@ -420,11 +428,14 @@ class GraphicalCircuitEditor(tk.Frame):
             return
         if self.connect_start is not None or self.selected_obj is None:
             return
+        # element positions live in canvas coords; convert the event first
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
         if self.drag_start is None:
-            self.drag_start = (event.x, event.y)
+            self.drag_start = (cx, cy)
             self.drag_origin = (self.selected_obj.x, self.selected_obj.y)
-        new_x = self.drag_origin[0] + (event.x - self.drag_start[0])
-        new_y = self.drag_origin[1] + (event.y - self.drag_start[1])
+        new_x = self.drag_origin[0] + (cx - self.drag_start[0])
+        new_y = self.drag_origin[1] + (cy - self.drag_start[1])
         self.selected_obj.move_to(new_x, new_y)
         for wire in self.wires:
             wire.update_line()
@@ -437,8 +448,9 @@ class GraphicalCircuitEditor(tk.Frame):
     def on_motion(self, event):
         if self.connect_start is not None and self._temp_line is not None:
             coords = self.canvas.coords(self._temp_line)
-            self.canvas.coords(self._temp_line,
-                               coords[0], coords[1], event.x, event.y)
+            self.canvas.coords(self._temp_line, coords[0], coords[1],
+                               self.canvas.canvasx(event.x),
+                               self.canvas.canvasy(event.y))
 
     def on_escape(self, _event):
         self._reset_connect()
@@ -528,6 +540,8 @@ class GraphicalCircuitEditor(tk.Frame):
         self.selected_obj = None
         self.selected_wire = None
         self._reset_connect()
+        # empty scrollregion: the next content triggers a view reset
+        self.canvas.configure(scrollregion="")
         self._refresh_params()
         self._notify()
 
@@ -677,8 +691,27 @@ class GraphicalCircuitEditor(tk.Frame):
             self.on_update_callback()
 
     def _update_scrollregion(self):
+        # generous margin: scan_dragto clamps the view to the scrollregion,
+        # so panning only works as far as this padding reaches
         bbox = self.canvas.bbox("all")
-        if bbox is not None:
-            pad = 20
-            self.canvas.configure(scrollregion=(
-                bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad))
+        if bbox is None:
+            return
+        first_content = not self.canvas.cget("scrollregion")
+        pad = sc(300)
+        self.canvas.configure(scrollregion=(
+            bbox[0] - pad, bbox[1] - pad, bbox[2] + pad, bbox[3] + pad))
+        if first_content:
+            # freshly (re)created content: show it at the top-left instead
+            # of the padding margin (the view starts at the region origin)
+            self._reset_view(bbox)
+
+    def _reset_view(self, bbox, margin=20):
+        sr = [float(v) for v in str(self.canvas.cget("scrollregion")).split()]
+        width, height = sr[2] - sr[0], sr[3] - sr[1]
+        margin = sc(margin)
+        if width > 0:
+            frac = (bbox[0] - margin - sr[0]) / width
+            self.canvas.xview_moveto(min(max(frac, 0.0), 1.0))
+        if height > 0:
+            frac = (bbox[1] - margin - sr[1]) / height
+            self.canvas.yview_moveto(min(max(frac, 0.0), 1.0))

@@ -10,6 +10,8 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Dict, List, Optional, Tuple
 
+from .dpi import sc
+
 ParamRow = Tuple[str, float, float, float, bool, str]  # name, value, lo, hi, fixed, unit
 ParamState = Dict[str, Tuple[float, float, float, bool]]
 
@@ -27,12 +29,12 @@ class ParamTable(ttk.Frame):
         self.tree.heading("upper", text="Upper bound")
         self.tree.heading("fix", text="Fixed")
         self.tree.heading("unit", text="Unit")
-        self.tree.column("#0", width=105)
-        self.tree.column("value", width=85)
-        self.tree.column("lower", width=85)
-        self.tree.column("upper", width=85)
-        self.tree.column("fix", width=40)
-        self.tree.column("unit", width=55)
+        self.tree.column("#0", width=sc(105))
+        self.tree.column("value", width=sc(85))
+        self.tree.column("lower", width=sc(85))
+        self.tree.column("upper", width=sc(85))
+        self.tree.column("fix", width=sc(40))
+        self.tree.column("unit", width=sc(55))
 
         vsb = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=vsb.set)
