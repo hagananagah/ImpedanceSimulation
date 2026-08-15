@@ -147,6 +147,12 @@ their tabs copies the circuit over (text -> graphical is auto-placed and
 auto-wired; graphical -> text goes through the netlist reduction), so you
 can sketch in one editor and refine in the other.
 
+The text editor is a plain editable text field holding the circuit
+expression (e.g. `R1 + (R2 || Q1)`); element types are inferred from the
+name prefix (`R`, `C`, `L`, `Q`, `W`, `WF`).  It is parsed live on every
+keystroke — a syntax error turns the text red and keeps the last valid
+circuit — and the toolbar buttons just insert snippets at the cursor.
+
 Graphical editor interactions:
 
 - **wire**: click a red terminal dot, then click the second terminal

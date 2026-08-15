@@ -23,7 +23,8 @@ from core import (CircuitElement, CircuitNode, Connection, ElementType,
                   FitConfig, PREDEFINED_MODELS, WeightSpec, circuit_to_expression,
                   element_impedance, fit_impedance, goodness_of_fit,
                   load_circuit_file, load_impedance_data, parallel,
-                  parse_circuit_expression, read_result_file, render_circuit,
+                  parse_circuit_expression, parse_expression_inferred,
+                  read_result_file, render_circuit,
                   save_circuit_file, save_fit_curve, write_result_file,
                   CircuitFileError)
 from core.circuitio import DEFAULT_CIRCUIT_DIR
@@ -486,6 +487,44 @@ class TestFitting(unittest.TestCase):
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         self.assertEqual(raw["parameters"]["n_mu"]["unit"] if "unit" in
                          raw["parameters"]["n_mu"] else "", "")
+
+
+class TestParseExpressionInferred(unittest.TestCase):
+    """Type inference for the interactive text editor (no elements section)."""
+
+    def test_infers_types_from_prefix(self):
+        node = parse_expression_inferred("R1 + (C2 || Q3)")
+        types = {e.name: e.type for e in node.iter_elements()}
+        self.assertEqual(types, {"R1": ElementType.RESISTOR,
+                                 "C2": ElementType.CAPACITOR,
+                                 "Q3": ElementType.CPE})
+        self.assertEqual(circuit_to_expression(node), "R1 + (C2 || Q3)")
+
+    def test_wf_prefix_beats_w(self):
+        node = parse_expression_inferred("WF1 + W1")
+        types = {e.name: e.type for e in node.iter_elements()}
+        self.assertEqual(types["WF1"], ElementType.WARBURG_FINITE)
+        self.assertEqual(types["W1"], ElementType.WARBURG)
+
+    def test_all_type_letters(self):
+        node = parse_expression_inferred("R1 + C1 + L1 + Q1 + W1 + WF1")
+        self.assertEqual(len(list(node.iter_elements())), 6)
+
+    def test_unknown_prefix_rejected(self):
+        with self.assertRaises(CircuitFileError):
+            parse_expression_inferred("foo + R1")
+
+    def test_duplicate_name_rejected(self):
+        with self.assertRaises(CircuitFileError):
+            parse_expression_inferred("R1 + R1")
+
+    def test_syntax_error_rejected(self):
+        with self.assertRaises(CircuitFileError):
+            parse_expression_inferred("R1 + (Q1 ||")
+
+    def test_single_pipe_is_parallel(self):
+        node = parse_expression_inferred("R1 | Q1")
+        self.assertEqual(circuit_to_expression(node), "R1 || Q1")
 
 
 if __name__ == "__main__":

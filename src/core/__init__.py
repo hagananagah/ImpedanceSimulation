@@ -4,8 +4,9 @@ from .ascii import render_circuit
 from .circuit import CircuitElement, CircuitNode, Connection
 from .circuitio import (CIRCUIT_FILE_SUFFIX, DEFAULT_CIRCUIT_DIR,
                         CircuitFileError, ParamState,
-                        circuit_to_expression, load_circuit_file,
-                        parse_circuit_expression, read_circuit_payload,
+                        circuit_to_expression, infer_element_type,
+                        load_circuit_file, parse_circuit_expression,
+                        parse_expression_inferred, read_circuit_payload,
                         resolve_circuit_path, save_circuit_file)
 from .dataio import (RESULT_FILE_SUFFIX, format_result_text,
                      load_impedance_data, read_result_file, save_fit_curve,
@@ -34,6 +35,7 @@ __all__ = [
     "terminal_owner", "wires_for_circuit",
     "load_circuit_file", "save_circuit_file", "read_circuit_payload",
     "resolve_circuit_path", "parse_circuit_expression",
+    "parse_expression_inferred", "infer_element_type",
     "circuit_to_expression", "CircuitFileError", "ParamState",
     "CIRCUIT_FILE_SUFFIX", "DEFAULT_CIRCUIT_DIR",
     "render_circuit",

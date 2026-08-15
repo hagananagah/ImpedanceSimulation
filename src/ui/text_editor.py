@@ -1,16 +1,25 @@
 """Text-style custom circuit editor.
 
-The circuit is built interactively: element buttons append elements to the
-current group, the Series/Parallel buttons select how the next element is
-connected, and "(" / ")" open/close a sub-circuit group.  The current circuit
-expression and its parameter table are shown below the toolbar.
+The circuit expression is edited directly as text, e.g.::
+
+    R1 + (R2 || Q1)
+
+``+`` connects in series, ``||`` (or ``|``) in parallel (binds tighter),
+parentheses group sub-circuits.  Element types are inferred from the name
+prefix: R, C, L, Q, W or WF.  The text is re-parsed on every change: a
+valid expression replaces the circuit and refreshes the parameter table,
+while a syntax error turns the text red and keeps the last valid circuit.
+The toolbar buttons simply insert snippets at the cursor position.
 """
 
+import re
 import tkinter as tk
-from tkinter import messagebox, ttk
-from typing import Dict, Optional, Tuple
+from tkinter import ttk
+from typing import Tuple
 
-from core import (CircuitElement, CircuitNode, Connection, ElementType)
+from core import (CircuitNode, Connection, ElementType,
+                  circuit_to_expression, parse_expression_inferred)
+from core.circuitio import CircuitFileError
 
 from .param_table import ParamTable, ParamState
 
@@ -23,57 +32,57 @@ ELEMENT_BUTTONS = [
     ("WF", ElementType.WARBURG_FINITE),
 ]
 
+HINT = ("Type the circuit, e.g. R1 + (R2 || Q1):  '+' series, '||' "
+        "parallel; names start with R, C, L, Q, W or WF.")
+
+_NAME_CHARS = re.compile(r"[A-Za-z_][\w.]*")
+
 
 class CircuitTextEditor(tk.Frame):
     def __init__(self, parent, on_update_callback=None):
         super().__init__(parent, relief=tk.GROOVE, bd=2)
         self.on_update_callback = on_update_callback
-        self.version = 0  # bumped on every mutation, used for tab sync
+        self.version = 0  # bumped on every accepted change (tab sync)
 
         self.root_node = CircuitNode()
-        self.node_stack = [self.root_node]
-        self._pending_connection: Optional[Connection] = None
+        self._loading = False    # programmatic text writes skip re-parsing
+        self._parsed_text = ""   # the text that produced root_node
 
         self._create_widgets()
-        self._refresh()
+        self._update_status()
 
     # ------------------------------------------------------------------ widgets
     def _create_widgets(self):
         toolbar = ttk.Frame(self)
         toolbar.pack(fill=tk.X, padx=5, pady=2)
 
-        ttk.Label(toolbar, text="Element:").pack(side=tk.LEFT, padx=2)
+        ttk.Label(toolbar, text="Insert:").pack(side=tk.LEFT, padx=2)
         for label, elem_type in ELEMENT_BUTTONS:
             ttk.Button(toolbar, text=label, width=3,
                        command=lambda t=elem_type: self.add_element(t)
                        ).pack(side=tk.LEFT, padx=1)
 
-        toolbar2 = ttk.Frame(self)
-        toolbar2.pack(fill=tk.X, padx=5, pady=2)
-
-        ttk.Label(toolbar2, text="Next conn:").pack(side=tk.LEFT, padx=2)
-        ttk.Button(toolbar2, text="Series (-)",
+        ttk.Button(toolbar, text="Series (+)",
                    command=lambda: self.set_pending(Connection.SERIES)
-                   ).pack(side=tk.LEFT, padx=2)
-        ttk.Button(toolbar2, text="Parallel (||)",
+                   ).pack(side=tk.LEFT, padx=(8, 2))
+        ttk.Button(toolbar, text="Parallel (||)",
                    command=lambda: self.set_pending(Connection.PARALLEL)
                    ).pack(side=tk.LEFT, padx=2)
-
-        ttk.Label(toolbar2, text="Group:").pack(side=tk.LEFT, padx=(8, 2))
-        ttk.Button(toolbar2, text=" ( ", width=3,
-                   command=self.start_group).pack(side=tk.LEFT, padx=1)
-        ttk.Button(toolbar2, text=" ) ", width=3,
+        ttk.Button(toolbar, text=" ( ", width=3,
+                   command=self.start_group).pack(side=tk.LEFT, padx=(8, 1))
+        ttk.Button(toolbar, text=" ) ", width=3,
                    command=self.end_group).pack(side=tk.LEFT, padx=1)
-
-        ttk.Button(toolbar2, text="Clear",
+        ttk.Button(toolbar, text="Clear",
                    command=self.clear_circuit).pack(side=tk.LEFT, padx=(8, 2))
 
-        self.display = tk.Text(self, height=4, wrap=tk.WORD,
+        self.display = tk.Text(self, height=4, wrap=tk.WORD, undo=True,
                                font=("Courier", 10))
         self.display.pack(fill=tk.X, padx=5, pady=5)
-        self.display.config(state=tk.DISABLED)
+        self.display.tag_config("error", foreground="red")
+        self.display.bind("<<Modified>>", self._on_text_modified)
 
-        self.status_label = ttk.Label(self, text="", foreground="blue")
+        self.status_label = ttk.Label(self, text="", foreground="gray40",
+                                      wraplength=420, justify=tk.LEFT)
         self.status_label.pack(anchor=tk.W, padx=5, pady=2)
 
         table_frame = ttk.LabelFrame(self, text="Element parameters")
@@ -82,87 +91,85 @@ class CircuitTextEditor(tk.Frame):
         self.param_table.pack(fill=tk.BOTH, expand=True)
 
     # ------------------------------------------------------------------ editing
-    @property
-    def current_node(self) -> CircuitNode:
-        return self.node_stack[-1]
-
     def _unique_name(self, base: str) -> str:
-        existing = set(self.root_node.element_names())
+        text = self.display.get(1.0, tk.END)
+        existing = set(_NAME_CHARS.findall(text))
         count = 1
         while f"{base}{count}" in existing:
             count += 1
         return f"{base}{count}"
 
+    def _insert(self, snippet: str, is_name: bool = False):
+        """Insert a snippet at the cursor; keep names from merging."""
+        if is_name:
+            prev = self.display.get(f"{tk.INSERT} - 1 char", tk.INSERT)
+            if prev and (prev.isalnum() or prev in "_."):
+                snippet = " " + snippet
+        self.display.insert(tk.INSERT, snippet)
+        self.display.see(tk.INSERT)
+        self.display.focus_set()
+        self._reparse()  # do not wait for the <<Modified>> event
+
     def add_element(self, elem_type: ElementType):
-        name = self._unique_name(elem_type.value)
-        elem = CircuitElement(elem_type, name)
-        node = self.current_node
-        try:
-            if node.children:
-                conn = self._pending_connection or Connection.SERIES
-                node.add(elem, conn)
-            else:
-                node.add(elem)
-        except ValueError as exc:
-            messagebox.showerror("Error", str(exc), parent=self)
-            return
-        self._pending_connection = None
-        self._refresh()
+        self._insert(self._unique_name(elem_type.value), is_name=True)
 
     def set_pending(self, conn: Connection):
-        self._pending_connection = conn
-        self._update_status()
+        self._insert(" + " if conn == Connection.SERIES else " || ")
 
     def start_group(self):
-        sub = CircuitNode()
-        node = self.current_node
-        try:
-            if node.children:
-                conn = self._pending_connection or Connection.SERIES
-                node.add(sub, conn)
-            else:
-                node.add(sub)
-        except ValueError as exc:
-            messagebox.showerror("Error", str(exc), parent=self)
-            return
-        self._pending_connection = None
-        self.node_stack.append(sub)
-        self._refresh()
+        self._insert("(")
 
     def end_group(self):
-        if len(self.node_stack) > 1:
-            self.node_stack.pop()
-        else:
-            messagebox.showwarning("Warning", "Already at the root group.",
-                                   parent=self)
-        self._refresh()
+        self._insert(")")
 
     def clear_circuit(self):
-        self.root_node = CircuitNode()
-        self.node_stack = [self.root_node]
-        self._pending_connection = None
-        self._refresh()
+        self.display.delete(1.0, tk.END)
+        self._reparse()
 
-    # ------------------------------------------------------------------ state
-    def get_circuit(self) -> Tuple[CircuitNode, ParamState]:
-        """The current circuit tree and parameter state."""
-        return self.root_node, self.param_table.get_state()
+    # ------------------------------------------------------------------ parsing
+    def _on_text_modified(self, _event=None):
+        self.display.edit_modified(False)
+        if not self._loading:
+            self._reparse()
 
-    def set_circuit(self, node: CircuitNode, param_state: ParamState = None):
+    def _reparse(self):
+        """Parse the current text; on errors paint it red and keep the last
+        valid circuit (so a half-typed expression never breaks fitting)."""
+        text = self.display.get(1.0, tk.END).strip()
+        if text == self._parsed_text:
+            # unchanged (e.g. a deferred <<Modified>> event after a
+            # programmatic write); just make sure no error state lingers
+            self._mark_valid()
+            return
+        if not text:
+            self.root_node = CircuitNode()
+            self._parsed_text = ""
+            self._mark_valid()
+            self._refresh_table()
+            return
+        try:
+            node = parse_expression_inferred(text)
+        except CircuitFileError as exc:
+            self.display.tag_add("error", 1.0, tk.END)
+            self.status_label.config(text=f"Syntax error: {exc}",
+                                     foreground="red")
+            return
         self.root_node = node
-        self.node_stack = [self.root_node]
-        self._pending_connection = None
-        self._refresh()
-        if param_state:
-            self.param_table.set_state(param_state)
+        self._parsed_text = text
+        self._mark_valid()
+        self._refresh_table()
 
-    def is_empty(self) -> bool:
-        return self.root_node.is_empty
-
-    # ------------------------------------------------------------------ display
-    def _refresh(self):
-        self._update_display()
+    def _mark_valid(self):
+        self.display.tag_remove("error", 1.0, tk.END)
         self._update_status()
+
+    def _update_status(self):
+        n = len(self.root_node.element_names())
+        text = HINT if n == 0 else f"{n} elements.  {HINT}"
+        self.status_label.config(text=text, foreground="gray40")
+
+    def _refresh_table(self):
+        # set_rows preserves value/bounds/fixed of surviving parameter names
         rows = [(name, default, lo, hi, False, unit)
                 for name, default, (lo, hi), unit
                 in self.root_node.parameter_table()]
@@ -171,18 +178,27 @@ class CircuitTextEditor(tk.Frame):
         if self.on_update_callback:
             self.on_update_callback()
 
-    def _update_display(self):
-        s = self.root_node.to_string()
-        self.display.config(state=tk.NORMAL)
-        self.display.delete(1.0, tk.END)
-        self.display.insert(1.0, s if s else "(empty circuit)")
-        self.display.config(state=tk.DISABLED)
+    # ------------------------------------------------------------------ state
+    def get_circuit(self) -> Tuple[CircuitNode, ParamState]:
+        """The last valid circuit tree and the parameter state."""
+        return self.root_node, self.param_table.get_state()
 
-    def _update_status(self):
-        level = len(self.node_stack) - 1
-        where = "root group" if level == 0 else f"sub-circuit level {level}"
-        pending = ""
-        if self._pending_connection is not None:
-            pending = (f", next connection: "
-                       f"{'series' if self._pending_connection == Connection.SERIES else 'parallel'}")
-        self.status_label.config(text=f"Current level: {where}{pending}")
+    def set_circuit(self, node: CircuitNode, param_state: ParamState = None):
+        self.root_node = node
+        self._set_text("" if node.is_empty else circuit_to_expression(node))
+        self._mark_valid()
+        self._refresh_table()
+        if param_state:
+            self.param_table.set_state(param_state)
+
+    def _set_text(self, s: str):
+        self._loading = True
+        self.display.delete(1.0, tk.END)
+        if s:
+            self.display.insert(1.0, s)
+        self.display.edit_modified(False)
+        self._parsed_text = s.strip()
+        self._loading = False
+
+    def is_empty(self) -> bool:
+        return self.root_node.is_empty

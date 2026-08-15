@@ -204,6 +204,40 @@ def parse_circuit_expression(expr: str,
     return root
 
 
+#: Type-code prefixes accepted by :func:`infer_element_type`, longest first
+#: so that "WF1" is a finite Warburg and not a semi-infinite one.
+_TYPE_PREFIXES = ("WF", "R", "C", "L", "Q", "W")
+
+
+def infer_element_type(name: str) -> ElementType:
+    """Infer an element's type from its name prefix (R, C, L, Q, W or WF).
+
+    Raises CircuitFileError for names that start with anything else.
+    """
+    for code in _TYPE_PREFIXES:
+        if name.startswith(code):
+            return ElementType(code)
+    raise CircuitFileError(
+        f"Cannot infer the element type of '{name}': element names must "
+        f"start with a type letter (R, C, L, Q, W or WF).")
+
+
+def parse_expression_inferred(expr: str) -> CircuitNode:
+    """Parse a topology expression, inferring each element's type from its
+    name prefix.  Used by the interactive text editor, where the expression
+    stands alone without an 'elements' declaration section.
+    """
+    if not isinstance(expr, str) or not expr.strip():
+        raise CircuitFileError("Empty circuit expression.")
+    names = [t for t in _tokenize(expr.strip())
+             if t not in ("+", "||", "(", ")", "<end>")]
+    element_types = {}
+    for name in names:
+        if name not in element_types:
+            element_types[name] = infer_element_type(name)
+    return parse_circuit_expression(expr, element_types)
+
+
 def circuit_to_expression(node: CircuitNode) -> str:
     """Serialize a circuit tree to the expression syntax (round-trip safe).
 
