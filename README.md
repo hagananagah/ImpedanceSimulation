@@ -153,6 +153,7 @@ Graphical editor interactions:
   (a dashed preview follows the cursor; `Esc` cancels);
 - **move**: drag an element body or a port ring;
 - **pan**: drag an empty canvas area to move the whole view;
+- **zoom**: mouse wheel zooms around the cursor position;
 - **rename**: double-click an element or port;
 - **delete**: click an element, port or wire to select it, then
   "Delete selected".

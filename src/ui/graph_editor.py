@@ -11,6 +11,8 @@ Interaction summary:
 
 * **wire**: click a terminal, then click the second terminal (Esc cancels);
 * **move**: drag an element body or a port ring;
+* **pan**: drag an empty canvas area;
+* **zoom**: mouse wheel around the cursor position;
 * **delete**: click an element/port/wire to select it, then "Delete selected".
 """
 
@@ -40,9 +42,13 @@ TERMINAL_R = 7      # element terminal radius
 TERMINAL_SLACK = 2  # px tolerance around the terminal's actual shape
 PORT_TERMINAL_R = 5
 
+ZOOM_STEP = 1.1     # per mouse wheel notch
+ZOOM_MIN = 0.2
+ZOOM_MAX = 5.0
+
 HINT_TEXT = ("Wire: click two red terminals (Esc cancels).  "
              "Move: drag element body / port ring.  "
-             "Pan: drag empty area.  "
+             "Pan: drag empty area.  Zoom: mouse wheel.  "
              "Rename: double-click.  Delete: select, then button.")
 
 
@@ -228,6 +234,7 @@ class GraphicalCircuitEditor(tk.Frame):
         self.connect_start = None  # terminal label of the pending wire start
         self._temp_line = None     # rubber-band preview while wiring
         self._panning = False      # dragging empty canvas area pans the view
+        self._zoom_scale = 1.0     # accumulated wheel zoom factor
 
         self._create_widgets()
         self.canvas.bind("<Button-1>", self.on_canvas_click)
@@ -235,6 +242,9 @@ class GraphicalCircuitEditor(tk.Frame):
         self.canvas.bind("<ButtonRelease-1>", self.on_canvas_release)
         self.canvas.bind("<Motion>", self.on_motion)
         self.canvas.bind("<Escape>", self.on_escape)
+        self.canvas.bind("<MouseWheel>", self.on_mousewheel)  # Windows/macOS
+        self.canvas.bind("<Button-4>", self.on_mousewheel)    # Linux wheel up
+        self.canvas.bind("<Button-5>", self.on_mousewheel)    # Linux wheel down
 
     # ------------------------------------------------------------------ widgets
     def _create_widgets(self):
@@ -292,8 +302,10 @@ class GraphicalCircuitEditor(tk.Frame):
         circuit_elem = CircuitElement(elem_type, elem_id)
         x = 120 + (len(self.elements) % 5) * 100
         y = 110 + (len(self.elements) // 5) * 80
-        self.elements[elem_id] = CanvasElement(self.canvas, self,
-                                               circuit_elem, x, y)
+        elem = CanvasElement(self.canvas, self, circuit_elem, x, y)
+        self.elements[elem_id] = elem
+        self._apply_zoom_to((elem.rect, elem.label, elem.name_text,
+                             elem.term_left, elem.term_right), x, y)
         self._refresh_params()
         self._notify()
 
@@ -305,7 +317,9 @@ class GraphicalCircuitEditor(tk.Frame):
         count = len(self.ports) + 1
         port_id = f"PORT{count}"
         x, y = 60, 110 + (count - 1) * 170
-        self.ports[port_id] = PortElement(self.canvas, self, x, y, port_id)
+        port = PortElement(self.canvas, self, x, y, port_id)
+        self.ports[port_id] = port
+        self._apply_zoom_to((port.circle, port.terminal, port.text), x, y)
         self._notify()
 
     def rename_element(self, old_id, new_id):
@@ -462,6 +476,40 @@ class GraphicalCircuitEditor(tk.Frame):
     def on_escape(self, _event):
         self._reset_connect()
 
+    # ------------------------------------------------------------------- zoom
+    def on_mousewheel(self, event):
+        # <MouseWheel> carries event.delta (+/-120 per notch on Windows,
+        # small values on macOS); X11 sends Button-4/5 events instead
+        if getattr(event, "num", None) == 4 or getattr(event, "delta", 0) > 0:
+            factor = ZOOM_STEP
+        else:
+            factor = 1.0 / ZOOM_STEP
+        self._zoom_at(event.x, event.y, factor)
+
+    def _zoom_at(self, x, y, factor):
+        """Scale all canvas items by ``factor`` around the cursor position.
+
+        The tracked element/port centers are transformed with the same map
+        so that dragging, hit-testing and template saving stay consistent.
+        """
+        new_scale = self._zoom_scale * factor
+        if not ZOOM_MIN <= new_scale <= ZOOM_MAX:
+            return
+        self._zoom_scale = new_scale
+        cx, cy = self.canvas.canvasx(x), self.canvas.canvasy(y)
+        self.canvas.scale("all", cx, cy, factor, factor)
+        for obj in list(self.elements.values()) + list(self.ports.values()):
+            obj.x = cx + (obj.x - cx) * factor
+            obj.y = cy + (obj.y - cy) * factor
+        self._update_scrollregion()
+
+    def _apply_zoom_to(self, items, x, y):
+        """Newly created items are drawn unscaled; match the current zoom."""
+        if self._zoom_scale == 1.0:
+            return
+        for item in items:
+            self.canvas.scale(item, x, y, self._zoom_scale, self._zoom_scale)
+
     # ------------------------------------------------------------------ wiring
     def _reset_connect(self):
         if self.connect_start is not None:
@@ -547,6 +595,7 @@ class GraphicalCircuitEditor(tk.Frame):
         self.selected_obj = None
         self.selected_wire = None
         self._reset_connect()
+        self._zoom_scale = 1.0  # new content is drawn unscaled
         # empty scrollregion: the next content triggers a view reset
         self.canvas.configure(scrollregion="")
         self._refresh_params()
