@@ -60,6 +60,7 @@ class ImpedanceFitApp:
         self._region_rect = None
         self._region_cids: List[int] = []
         self._region_xlim = None
+        self._region_highlight = None  # scatter artist on the Nyquist axes
         self._region_lines = None
 
         self.maxfev_var = tk.StringVar(value="10000")
@@ -727,6 +728,7 @@ class ImpedanceFitApp:
             return
         if len(self.fig.axes) < 2:
             self.refresh_plot()
+        self._clear_region_highlight()  # drop leftovers of a previous run
         if self._region_selecting:
             self._end_region_select()
         # Hide the navigation toolbar so its pan/zoom modes do not swallow
@@ -774,6 +776,7 @@ class ImpedanceFitApp:
                                                      color="yellow")
         # keep the axis range fixed while dragging (axvspan autoscales)
         self.fig.axes[1].set_xlim(self._region_xlim)
+        self._update_region_highlight(x0, x1)
         self.canvas.draw_idle()
 
     def on_region_release(self, event):
@@ -781,8 +784,31 @@ class ImpedanceFitApp:
                 or event.xdata is None):
             return
         x0, x1 = sorted((self._region_start, event.xdata))
+        self._update_region_highlight(x0, x1)
         self._end_region_select()
         self._on_region_selected(x0, x1)
+
+    def _update_region_highlight(self, fmin, fmax):
+        """Highlight the current data set's points inside [fmin, fmax] on
+        the Nyquist axes; follows the region drag live (legacy behavior)."""
+        freq, Z_exp = self.current_data
+        if freq is None or not self.fig.axes:
+            return
+        indices = np.where((freq >= fmin) & (freq <= fmax))[0]
+        self._clear_region_highlight()
+        if len(indices) > 0:
+            self._region_highlight = self.fig.axes[0].scatter(
+                Z_exp.real[indices], -Z_exp.imag[indices],
+                color="red", s=30, zorder=5, label="Selected region")
+
+    def _clear_region_highlight(self):
+        if self._region_highlight is None:
+            return
+        try:
+            self._region_highlight.remove()
+        except ValueError:
+            pass  # already gone: the figure was rebuilt in the meantime
+        self._region_highlight = None
 
     def _end_region_select(self):
         for cid in self._region_cids:
@@ -847,6 +873,7 @@ class ImpedanceFitApp:
                                             result.values)
         # highlight the fitted region on the Nyquist plot
         self.refresh_plot()
+        self._region_highlight = None  # the figure was just rebuilt
         ax = self.fig.axes[0]
         Z_sel = Z_exp[indices]
         ax.plot(Z_sel.real, -Z_sel.imag, "o", color="red", markersize=5,
