@@ -16,7 +16,6 @@ import numpy as np
 from matplotlib.backends.backend_tkagg import (FigureCanvasTkAgg,
                                                NavigationToolbar2Tk)
 from matplotlib.figure import Figure
-from matplotlib.widgets import SpanSelector
 
 from core import (CUSTOM_MODEL_KEY, CUSTOM_MODEL_LABEL, DEFAULT_CIRCUIT_DIR,
                   PREDEFINED_MODELS, QUICK_FIT_PRESETS, CircuitNode,
@@ -45,7 +44,12 @@ class ImpedanceFitApp:
         self.data_sets: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
         self.current_data_name: Optional[str] = None
         self.fit_result: Optional[FitResult] = None
-        self.region_selector: Optional[SpanSelector] = None
+        # region pre-fit selection state (manual press/drag/release events)
+        self._region_selecting = False
+        self._region_start: Optional[float] = None
+        self._region_rect = None
+        self._region_cids: List[int] = []
+        self._region_xlim = None
         self._region_lines = None
 
         self.maxfev_var = tk.StringVar(value="10000")
@@ -694,21 +698,83 @@ class ImpedanceFitApp:
         if freq is None:
             messagebox.showwarning("Warning", "Load data first.")
             return
+        if self._selected_model_key() is None:
+            messagebox.showwarning(
+                "Warning", "Select a circuit model first (section 2); the "
+                           "pre-fit result is mapped onto its parameters.")
+            return
         if len(self.fig.axes) < 2:
             self.refresh_plot()
-        self.region_selector = SpanSelector(
-            self.fig.axes[1], self._on_region_selected, "horizontal",
-            useblit=True, props=dict(alpha=0.3, facecolor="yellow"),
-            interactive=True, drag_from_anywhere=True)
+        if self._region_selecting:
+            self._end_region_select()
+        # Hide the navigation toolbar so its pan/zoom modes do not swallow
+        # the mouse events used for the selection.
+        self.toolbar.pack_forget()
+        self._region_selecting = True
+        self._region_start = None
+        self._region_rect = None
+        self._region_xlim = self.fig.axes[1].get_xlim()
+        self._region_cids = [
+            self.canvas.mpl_connect("button_press_event",
+                                    self.on_region_press),
+            self.canvas.mpl_connect("button_release_event",
+                                    self.on_region_release),
+            self.canvas.mpl_connect("motion_notify_event",
+                                    self.on_region_motion),
+        ]
         self.status_label.config(
             text="Region select: drag on the Bode plot to choose a "
                  "frequency range")
 
-    def _on_region_selected(self, xmin, xmax):
-        if self.region_selector is not None:
-            self.region_selector.disconnect_events()
-            self.region_selector = None
+    def _region_axes(self):
+        """Bode axes that accept selection events (magnitude + phase twin).
+
+        The phase twin axis sits on top of the magnitude axis, so mouse
+        events report it as ``inaxes``; both must be accepted.
+        """
+        return self.fig.axes[1:3] if len(self.fig.axes) >= 3 else []
+
+    def on_region_press(self, event):
+        if (not self._region_selecting
+                or event.inaxes not in self._region_axes()
+                or event.xdata is None):
+            return
+        self._region_start = event.xdata
+
+    def on_region_motion(self, event):
+        if (not self._region_selecting or self._region_start is None
+                or event.xdata is None):
+            return
+        if self._region_rect is not None:
+            self._region_rect.remove()
+        x0, x1 = sorted((self._region_start, event.xdata))
+        self._region_rect = self.fig.axes[1].axvspan(x0, x1, alpha=0.3,
+                                                     color="yellow")
+        # keep the axis range fixed while dragging (axvspan autoscales)
+        self.fig.axes[1].set_xlim(self._region_xlim)
+        self.canvas.draw_idle()
+
+    def on_region_release(self, event):
+        if (not self._region_selecting or self._region_start is None
+                or event.xdata is None):
+            return
+        x0, x1 = sorted((self._region_start, event.xdata))
+        self._end_region_select()
+        self._on_region_selected(x0, x1)
+
+    def _end_region_select(self):
+        for cid in self._region_cids:
+            self.canvas.mpl_disconnect(cid)
+        self._region_cids = []
+        self._region_selecting = False
+        self._region_start = None
+        if self._region_rect is not None:
+            self._region_rect.remove()
+            self._region_rect = None
+        self.toolbar.pack(side=tk.BOTTOM, fill=tk.X)
         self.status_label.config(text="Ready")
+
+    def _on_region_selected(self, xmin, xmax):
         fmin, fmax = min(xmin, xmax), max(xmin, xmax)
         freq, Z_exp = self.current_data
         indices = np.where((freq >= fmin) & (freq <= fmax))[0]
