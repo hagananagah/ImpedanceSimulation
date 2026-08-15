@@ -522,8 +522,14 @@ class ImpedanceShell(cmd.Cmd):
         if not self._need_data():
             return
         from ui.plotting import make_nyquist_bode_figure
-        data_list = [(name, freq, Z)
-                     for name, (freq, Z) in self.data_sets.items()]
+        if self._overlay is not None:
+            # the fit branch of make_nyquist_bode_figure draws only the
+            # first entry: make it the data set the overlay belongs to
+            data_list = [(self.current_name,
+                          *self.data_sets[self.current_name])]
+        else:
+            data_list = [(name, freq, Z)
+                         for name, (freq, Z) in self.data_sets.items()]
         fig = make_nyquist_bode_figure(data_list, current=self.current_name,
                                        fit=self._overlay)
         if save_path:

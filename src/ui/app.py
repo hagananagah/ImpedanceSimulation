@@ -61,6 +61,7 @@ class ImpedanceFitApp:
         self._region_cids: List[int] = []
         self._region_xlim = None
         self._region_highlight = None  # scatter artist on the Nyquist axes
+        self._region_marked = False    # a completed pre-fit left markers
         self._region_lines = None
 
         self.maxfev_var = tk.StringVar(value="10000")
@@ -306,6 +307,8 @@ class ImpedanceFitApp:
     def _clear_display(self):
         self.current_data_name = None
         self.fit_result = None
+        self._region_highlight = None
+        self._region_marked = False
         self.fig.clear()
         self.canvas.draw()
 
@@ -447,12 +450,17 @@ class ImpedanceFitApp:
         return True
 
     def _current_editor(self):
+        """The editor holding the custom circuit.
+
+        On the preset-parameters tab no editor is visible; fall back to
+        whichever editor currently holds a circuit.
+        """
         tab = self.left_notebook.select()
         if tab == str(self.graph_frame):
             return self.graph_editor
         if tab == str(self.text_frame):
             return self.text_editor
-        return None
+        return self._editor_with_content()
 
     def _current_model_spec(self):
         """(model_func, param_names, units, param_state) for the selection.
@@ -465,8 +473,9 @@ class ImpedanceFitApp:
         if key == CUSTOM_MODEL_KEY:
             editor = self._current_editor()
             if editor is None:
-                raise ValueError("Switch to the text or graphical circuit "
-                                 "editor tab first.")
+                raise ValueError("No circuit in the circuit editors yet; "
+                                 "build one in the text or graphical editor "
+                                 "tab first.")
             node, state = editor.get_circuit()
             if node.is_empty:
                 raise ValueError("The circuit is empty; build a circuit "
@@ -701,6 +710,9 @@ class ImpedanceFitApp:
 
     # ------------------------------------------------------------------ plots
     def refresh_plot(self, fit=None):
+        # any rebuild of the figure drops region markers/scatter artists
+        self._region_highlight = None
+        self._region_marked = False
         if not self.data_sets:
             self.fig.clear()
             self.canvas.draw()
@@ -726,6 +738,10 @@ class ImpedanceFitApp:
                 "Warning", "Select a circuit model first (section 2); the "
                            "pre-fit result is mapped onto its parameters.")
             return
+        if self._region_marked:
+            # drop the previous pre-fit's red markers (and legend entry)
+            # before selecting anew
+            self.refresh_plot()
         if len(self.fig.axes) < 2:
             self.refresh_plot()
         self._clear_region_highlight()  # drop leftovers of a previous run
@@ -871,14 +887,15 @@ class ImpedanceFitApp:
                                    "result may still be usable.")
         self._show_parameter_mapping_dialog(list(result.param_names),
                                             result.values)
-        # highlight the fitted region on the Nyquist plot
+        # highlight the fitted region on the Nyquist plot (tracked via
+        # _region_marked so the next region pre-fit can clear it)
         self.refresh_plot()
-        self._region_highlight = None  # the figure was just rebuilt
         ax = self.fig.axes[0]
         Z_sel = Z_exp[indices]
         ax.plot(Z_sel.real, -Z_sel.imag, "o", color="red", markersize=5,
                 label="Selected region")
         ax.legend()
+        self._region_marked = True
         self.canvas.draw_idle()
 
     def _show_parameter_mapping_dialog(self, preset_names, preset_values):

@@ -87,8 +87,16 @@ class CircuitTextEditor(tk.Frame):
 
         table_frame = ttk.LabelFrame(self, text="Element parameters")
         table_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-        self.param_table = ParamTable(table_frame)
+        self.param_table = ParamTable(table_frame,
+                                      on_change=self._on_param_change)
         self.param_table.pack(fill=tk.BOTH, expand=True)
+
+    def _on_param_change(self):
+        """A table cell edit counts as a circuit mutation: bump the version
+        for the tab sync and notify the app (dirty flag, Custom model)."""
+        self.version += 1
+        if self.on_update_callback:
+            self.on_update_callback()
 
     # ------------------------------------------------------------------ editing
     def _unique_name(self, base: str) -> str:
