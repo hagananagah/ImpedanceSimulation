@@ -9,9 +9,9 @@ classic  : R_s + (R_ct || CPE_g) + (R_rec || CPE_mu)
            Typical three-contribution spectrum: series resistance, a
            high-frequency charge-transfer arc and a low-frequency
            recombination arc (common for e.g. perovskite solar cells).
-extended : classic + grain-boundary branch in parallel with
-           (R_rec + Warburg diffusion):
-           R_s + (R_ct || CPE_g) + ((R_rec + W) || (R_gb || CPE_gb))
+extended : nested grain-boundary model:
+           W + R_s + (CPE_g || (R_ct +
+           (CPE_mu || (R_rec + (R_gb || CPE_gb)))))
 """
 
 from dataclasses import dataclass
@@ -39,12 +39,13 @@ def model_extended(f, R_s, R_ct, C_g, n_g, R_rec, C_mu, n_mu,
                    R_gb, C_gb, n_gb, sigma_W):
     f = require_positive_frequency(np.asarray(f, dtype=float))
     omega = 2.0 * np.pi * f
-    Z_ct = parallel(R_ct, _z_cpe(omega, C_g, n_g))
-    Z_rec = parallel(R_rec, _z_cpe(omega, C_mu, n_mu))
     Z_W = sigma_W * (1.0 - 1j) / np.sqrt(omega)  # semi-infinite Warburg
     Z_gb = parallel(R_gb, _z_cpe(omega, C_gb, n_gb))
-    Z_mid = parallel(Z_rec + Z_W, Z_gb)
-    return R_s + Z_ct + Z_mid
+    Z_rec_path = R_rec + Z_gb
+    Z_mu = parallel(_z_cpe(omega, C_mu, n_mu), Z_rec_path)
+    Z_ct_path = R_ct + Z_mu
+    Z_nested = parallel(_z_cpe(omega, C_g, n_g), Z_ct_path)
+    return Z_W + R_s + Z_nested
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,7 @@ PREDEFINED_MODELS: Dict[str, PredefinedModel] = {
     ),
     "extended": PredefinedModel(
         key="extended",
-        label="Extended: classic + grain-boundary branch + Warburg",
+        label="Extended",
         func=model_extended,
         param_names=_extended[0], defaults=_extended[1],
         bounds=_extended[2], units=_extended[3],

@@ -100,6 +100,28 @@ class TestElements(unittest.TestCase):
                               {"C": 1e-6})
 
 
+class TestPredefinedModels(unittest.TestCase):
+    def test_extended_topology(self):
+        f = np.array([1.0, 1e3, 1e6])
+        omega = 2.0 * np.pi * f
+        values = (7.0, 31.0, 2.3e-6, 0.91, 173.0, 7.1e-5, 0.76,
+                  509.0, 4.7e-7, 0.83, 2.9e-4)
+
+        (R_s, R_ct, C_g, n_g, R_rec, C_mu, n_mu,
+         R_gb, C_gb, n_gb, sigma_W) = values
+        Z_W = sigma_W * (1.0 - 1j) / np.sqrt(omega)
+        Z_Qg = 1.0 / (C_g * (1j * omega) ** n_g)
+        Z_Qmu = 1.0 / (C_mu * (1j * omega) ** n_mu)
+        Z_Qgb = 1.0 / (C_gb * (1j * omega) ** n_gb)
+        expected = Z_W + R_s + parallel(
+            Z_Qg,
+            R_ct + parallel(Z_Qmu, R_rec + parallel(R_gb, Z_Qgb)),
+        )
+
+        actual = PREDEFINED_MODELS["extended"].func(f, *values)
+        np.testing.assert_allclose(actual, expected, rtol=1e-12)
+
+
 class TestCircuit(unittest.TestCase):
     def test_series_parallel(self):
         f = np.array([1e3])

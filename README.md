@@ -114,6 +114,10 @@ python main.py --model classic --simulate --fmin 1e-1 --fmax 1e6 \
 Data files have 3 (`freq Re(Z) Im(Z)`) or 5 columns (extra `|Z| phase`
 ignored); header lines are skipped.
 
+The predefined `extended` model and `src/circuit/extended.ckt` both implement
+the same topology:
+`W + Rs + (Qg || (Rct + (Qmu || (Rrec + (Rgb || Qgb)))))`.
+
 ## GUI usage
 
 ```

@@ -66,7 +66,7 @@ def make_nyquist_bode_figure(
         ax1.plot(Z_fit.real, -Z_fit.imag, "-", color="crimson", linewidth=1.5,
                  label=fit_label)
         ax1.set_title("Nyquist Plot")
-        ax1.legend()
+        ax1.legend(loc="best", frameon=False)
 
         ax2.loglog(freq, np.abs(Z_exp), "o", markerfacecolor="white",
                    markeredgecolor="tab:blue", markersize=4, label="|Z| data")
@@ -82,12 +82,17 @@ def make_nyquist_bode_figure(
         _style_bode(ax2, ax2_twin, twin_grid=False)
         lines1, labels1 = ax2.get_legend_handles_labels()
         lines2, labels2 = ax2_twin.get_legend_handles_labels()
-        ax2.legend(lines1 + lines2, labels1 + labels2, loc="best")
+        ax2.legend(lines1 + lines2, labels1 + labels2, loc="upper center", ncol=2, frameon=False)
 
     ax1.set_xlabel("Z' (Ohm)")
     ax1.set_ylabel("-Z'' (Ohm)")
     ax1.grid(True, linestyle="--", alpha=0.6)
     ax1.axis("equal")
+
+    ax1.grid(False, which="both")
+    ax2.grid(False, which="both")
+    ax2_twin.grid(False, which="both")
+    
     fig.tight_layout()
     return fig
 
@@ -125,5 +130,8 @@ def make_residual_figure(freq: np.ndarray, Z_exp: np.ndarray,
     ax.set_title("Fit residuals vs frequency")
     ax.legend()
     ax.grid(True, linestyle="--", alpha=0.6)
+
+    ax.grid(False)
+
     fig.tight_layout()
     return fig
