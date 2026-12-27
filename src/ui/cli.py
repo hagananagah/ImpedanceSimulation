@@ -16,6 +16,8 @@ from core import (CUSTOM_MODEL_KEY, FitConfig, PREDEFINED_MODELS, WeightSpec,
                   resolve_circuit_path, save_fit_curve, write_result_file,
                   DEFAULT_CIRCUIT_DIR)
 
+from .parameter_names import resolve_parameter_mapping, resolve_parameter_name
+
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -36,7 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "(combinable with the other actions)")
     p.add_argument("--param", action="append", default=[],
                    metavar="NAME=VALUE",
-                   help="override an initial parameter value (repeatable)")
+                   help="override an initial parameter value (repeatable); "
+                        "legacy C_g/C_mu/C_gb/R_gb/n_gb aliases are accepted "
+                        "when the corresponding new parameter exists")
     p.add_argument("--bounds", action="append", default=[],
                    metavar="NAME=LOW,HIGH",
                    help="override parameter fit bounds (repeatable)")
@@ -123,10 +127,14 @@ def _load_model(args):
 
 
 def _apply_overrides(param_names, param_state, args):
-    overrides = parse_key_value_pairs(args.param, "parameter", float)
-    bound_overrides = parse_key_value_pairs(
-        args.bounds, "bounds",
-        lambda s: tuple(float(x) for x in s.split(",")))
+    overrides = resolve_parameter_mapping(
+        parse_key_value_pairs(args.param, "parameter", float),
+        param_state, "parameter")
+    bound_overrides = resolve_parameter_mapping(
+        parse_key_value_pairs(
+            args.bounds, "bounds",
+            lambda s: tuple(float(x) for x in s.split(","))),
+        param_state, "bounds")
     state = {name: list(v) for name, v in param_state.items()}
     for name, value in overrides.items():
         if name not in state:
@@ -139,7 +147,8 @@ def _apply_overrides(param_names, param_state, args):
         if len(bounds) != 2:
             raise ValueError(f"bounds for '{name}' must be LOW,HIGH")
         state[name][1], state[name][2] = bounds
-    for name in args.fix:
+    for raw_name in args.fix:
+        name = resolve_parameter_name(raw_name, state)
         if name not in state:
             raise ValueError(f"unknown parameter '{name}'")
         state[name][3] = True

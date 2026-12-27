@@ -29,17 +29,17 @@ from core import (CircuitElement, CircuitNode, Connection, ElementType,
                   CircuitFileError)
 from core.circuitio import DEFAULT_CIRCUIT_DIR
 
-DATA_FILE = [p for p in (PROJECT_ROOT / "dataset").glob("*.txt")
-             if p.name != "res.txt"][0]
+DATA_FILE = next((p for p in (PROJECT_ROOT / "dataset").glob("*.txt")
+                  if p.name != "res.txt"), None)
 
 # Reference values from dataset/res.txt (legacy tool output).
 REF_PARAMS = {
     "R_s": (3.1201e+01, 1.9203e+00),
     "R_ct": (3.5949e+02, 9.0013e+00),
-    "C_g": (2.2608e-08, 4.1232e-09),
+    "Q_g": (2.2608e-08, 4.1232e-09),
     "n_g": (9.3709e-01, 9.1827e-03),
     "R_rec": (1.0171e+03, 6.7665e+01),
-    "C_mu": (4.1447e-05, 8.1681e-06),
+    "Q_mu": (4.1447e-05, 8.1681e-06),
     "n_mu": (7.9127e-01, 3.9483e-02),
 }
 REF_SSR = 2.1838e+04
@@ -80,7 +80,8 @@ class TestElements(unittest.TestCase):
 
     def test_warburg_phase(self):
         # Semi-infinite Warburg: constant -45 deg phase.
-        Z = element_impedance(ElementType.WARBURG, self.f, {"sigma": 10.0})
+        Z = element_impedance(ElementType.WARBURG_SEMI_INFINITE, self.f,
+                              {"sigma": 10.0})
         np.testing.assert_allclose(np.angle(Z, deg=True), -45.0, rtol=1e-12)
         np.testing.assert_allclose(np.abs(Z), 10.0 * np.sqrt(2.0 / self.w),
                                    rtol=1e-12)
@@ -105,17 +106,20 @@ class TestPredefinedModels(unittest.TestCase):
         f = np.array([1.0, 1e3, 1e6])
         omega = 2.0 * np.pi * f
         values = (7.0, 31.0, 2.3e-6, 0.91, 173.0, 7.1e-5, 0.76,
-                  509.0, 4.7e-7, 0.83, 2.9e-4)
+                  509.0, 4.7e-7, 0.83, 200.0, 3.0)
 
-        (R_s, R_ct, C_g, n_g, R_rec, C_mu, n_mu,
-         R_gb, C_gb, n_gb, sigma_W) = values
-        Z_W = sigma_W * (1.0 - 1j) / np.sqrt(omega)
-        Z_Qg = 1.0 / (C_g * (1j * omega) ** n_g)
-        Z_Qmu = 1.0 / (C_mu * (1j * omega) ** n_mu)
-        Z_Qgb = 1.0 / (C_gb * (1j * omega) ** n_gb)
+        (R_s, R_ct, Q_g, n_g, R_rec, Q_mu, n_mu,
+         R_c, Q_c, n_c, sigma_W, tau_D) = values
+        z = np.sqrt(1j * omega * tau_D)
+        exp_minus_2z = np.exp(-2 * z)
+        tanh_z = (1 - exp_minus_2z) / (1 + exp_minus_2z)
+        Z_W = sigma_W * np.sqrt(2 * tau_D) * tanh_z / z
+        Z_Qg = 1.0 / (Q_g * (1j * omega) ** n_g)
+        Z_Qmu = 1.0 / (Q_mu * (1j * omega) ** n_mu)
+        Z_Qc = 1.0 / (Q_c * (1j * omega) ** n_c)
         expected = Z_W + R_s + parallel(
             Z_Qg,
-            R_ct + parallel(Z_Qmu, R_rec + parallel(R_gb, Z_Qgb)),
+            R_ct + parallel(Z_Qmu, R_rec + parallel(R_c, Z_Qc)),
         )
 
         actual = PREDEFINED_MODELS["extended"].func(f, *values)
@@ -385,6 +389,7 @@ class TestDataIO(unittest.TestCase):
     def setUp(self):
         TMP.mkdir(parents=True, exist_ok=True)
 
+    @unittest.skipIf(DATA_FILE is None, "Optional legacy dataset is absent")
     def test_load_dataset(self):
         freq, Z = load_impedance_data(DATA_FILE)
         self.assertEqual(freq.size, REF_N)
@@ -415,6 +420,7 @@ class TestDataIO(unittest.TestCase):
         np.testing.assert_allclose(Z, [3 + 4j])
 
 
+@unittest.skipIf(DATA_FILE is None, "Optional legacy fit dataset is absent")
 class TestFitting(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -478,8 +484,8 @@ class TestFitting(unittest.TestCase):
         """The predefined classic model and the bundled classic.ckt must
         evaluate identically (checked at the reference parameters)."""
         node, state = load_circuit_file(DEFAULT_CIRCUIT_DIR / "classic.ckt")
-        rename = {"Rs_R": "R_s", "Rct_R": "R_ct", "Qg_Q": "C_g",
-                  "Qg_n": "n_g", "Rrec_R": "R_rec", "Qmu_Q": "C_mu",
+        rename = {"Rs_R": "R_s", "Rct_R": "R_ct", "Qg_Q": "Q_g",
+                  "Qg_n": "n_g", "Rrec_R": "R_rec", "Qmu_Q": "Q_mu",
                   "Qmu_n": "n_mu"}
         params = {}
         for key, ref_name in rename.items():
@@ -529,8 +535,8 @@ class TestParseExpressionInferred(unittest.TestCase):
         self.assertEqual(types["W1"], ElementType.WARBURG)
 
     def test_all_type_letters(self):
-        node = parse_expression_inferred("R1 + C1 + L1 + Q1 + W1 + WF1")
-        self.assertEqual(len(list(node.iter_elements())), 6)
+        node = parse_expression_inferred("R1 + C1 + L1 + Q1 + W1 + WF1 + WS1")
+        self.assertEqual(len(list(node.iter_elements())), 7)
 
     def test_unknown_prefix_rejected(self):
         with self.assertRaises(CircuitFileError):

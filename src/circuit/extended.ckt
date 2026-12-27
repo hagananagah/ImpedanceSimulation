@@ -1,9 +1,9 @@
 # Impedance circuit template (format version 1)
-# elements: name -> type code (R, C, L, Q, W, WF)
+# elements: name -> type code (R, C, L, Q, W, WS, WF)
 # circuit:  '+' series, '||' parallel (binds tighter), '(...)' groups
 # parameters: '<element>_<param>' -> value/lower/upper/fixed (optional)
 name: extended
-description: "Extended equivalent circuit model"
+description: "Nested local-polarization circuit with finite tanh diffusion; optional series L may be added"
 
 elements:
   W: W
@@ -12,13 +12,14 @@ elements:
   Rct: R
   Qmu: Q
   Rrec: R
-  Rgb: R
-  Qgb: Q
+  Rc: R
+  Qc: Q
 
-circuit: "W + (Rs + (Qg || (Rct + (Qmu || (Rrec + (Rgb || Qgb))))))"
+circuit: "W + (Rs + (Qg || (Rct + (Qmu || (Rrec + (Rc || Qc))))))"
 
 parameters:
-  W_sigma: {value: 1.0e-06, lower: 0, upper: 0.001}
+  W_sigma: {value: 200, lower: 0, upper: 1.0e+9}
+  W_tau_D: {value: 3, lower: 1.0e-12, upper: 1.0e+9}
   Rs_R: {value: 10, lower: 0, upper: 1.0e+15}
   Qg_Q: {value: 1.0e-06, lower: 1.0e-20, upper: 0.1}
   Qg_n: {value: 0.8, lower: 0.5, upper: 1}
@@ -26,9 +27,9 @@ parameters:
   Qmu_Q: {value: 1.0e-06, lower: 1.0e-20, upper: 0.1}
   Qmu_n: {value: 0.8, lower: 0.5, upper: 1}
   Rrec_R: {value: 10, lower: 0, upper: 1.0e+15}
-  Rgb_R: {value: 10, lower: 0, upper: 1.0e+15}
-  Qgb_Q: {value: 1.0e-06, lower: 1.0e-20, upper: 0.1}
-  Qgb_n: {value: 0.8, lower: 0.5, upper: 1}
+  Rc_R: {value: 10, lower: 0, upper: 1.0e+15}
+  Qc_Q: {value: 1.0e-06, lower: 1.0e-20, upper: 0.1}
+  Qc_n: {value: 0.8, lower: 0.5, upper: 1}
 
 layout:
   elements:
@@ -50,10 +51,10 @@ layout:
     W:
       x: 593.0
       y: 44.0
-    Rgb:
+    Rc:
       x: 476.0
       y: 65.0
-    Qgb:
+    Qc:
       x: 491.0
       y: 177.0
   ports:
@@ -68,8 +69,8 @@ layout:
     - term_Qg_left
   - - term_Rrec_left
     - term_Qmu_left
-  - - term_Rgb_left
-    - term_Qgb_left
+  - - term_Rc_left
+    - term_Qc_left
   - - term_Rs_right
     - term_Rct_left
   - - term_Rct_right
@@ -78,13 +79,13 @@ layout:
     - term_Rs_left
   - - term_W_right
     - term_PORT2_port
-  - - term_Rgb_right
-    - term_Qgb_right
+  - - term_Rc_right
+    - term_Qc_right
   - - term_Rrec_right
-    - term_Rgb_left
+    - term_Rc_left
   - - term_W_left
-    - term_Rgb_right
+    - term_Rc_right
   - - term_Qg_right
     - term_Qmu_right
   - - term_Qmu_right
-    - term_Qgb_right
+    - term_Qc_right

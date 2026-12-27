@@ -1,75 +1,64 @@
 # Impedance Simulation
 
-EIS (electrochemical impedance spectroscopy) fitting and simulation tool,
-refactored from a single-file script into a UI-independent core with two
-entry points (CLI and GUI).
+Fit and simulate electrochemical impedance spectra with a graphical editor or a command-line interface. Both interfaces use the same circuit and fitting routines.
 
-## Layout
+## Research data
 
-```
-├── main.py            # CLI entry point (no args -> interactive shell)
-├── gui.py             # GUI entry point (tkinter)
-├── setup.bat / setup.sh   # create .venv and install requirements.txt
-├── cli.bat / cli.sh       # terminal launcher
-├── gui.bat / gui.sh       # GUI launcher
-├── requirements.txt
-├── src/
-│   ├── core/          # UI-independent logic (no GUI/framework imports)
-│   │   ├── elements.py    # element impedances: R, C, L, CPE(Q), W, WF
-│   │   ├── circuit.py     # ordered series/parallel circuit tree
-│   │   ├── circuitio.py   # human-editable .ckt circuit template files
-│   │   ├── ascii.py       # terminal (ASCII art) circuit renderer
-│   │   ├── netlist.py     # series-parallel reduction from a wire netlist
-│   │   ├── models.py      # predefined models + quick-fit presets
-│   │   ├── dataio.py      # spectrum files, text report, YAML result files
-│   │   └── fitting.py     # least_squares driver, weighting, covariance
-│   ├── ui/
-│   │   ├── cli.py         # argparse one-shot CLI (behind main.py)
-│   │   ├── shell.py       # interactive terminal shell (no-arg main.py)
-│   │   ├── app.py         # tkinter main window (behind gui.py)
-│   │   ├── param_table.py # shared parameter table widget
-│   │   ├── text_editor.py # text circuit editor
-│   │   ├── graph_editor.py# graphical circuit editor (canvas + wiring)
-│   │   └── plotting.py    # shared Nyquist/Bode + residual figures
-│   └── circuit/       # default circuit templates (.ckt)
-│       ├── classic.ckt
-│       └── extended.ckt
-├── tests/             # unit + regression tests (unittest, no deps)
-├── tmp/               # scratch files
-├── dataset/           # example spectrum + reference fit (not in git)
-└── old/               # legacy single-file version (not in git)
+The [paper guide](SUBMISSION_README.md) links the circuit, input columns and analysis settings to the associated study. The [paper_data folder](paper_data/README.md) contains the measured spectra, processing flags, historical gain inputs, corrected values and correction script.
+
+To verify the pointwise correction and batch sensitivity calculation, run the following command from the repository root with Python 3.9 or later. This step uses only the Python standard library.
+
+```sh
+python paper_data/apply_correction.py --check-batches
 ```
 
-## Environment
+## Installation
 
-Easiest: run the setup script, which creates a local `.venv` virtual
-environment in this folder and installs everything from
-`requirements.txt`:
+Install the fitting software dependencies in a Python environment, then start the graphical editor or the interactive shell.
 
-```
-setup.bat        (Windows)
-./setup.sh       (Git Bash / Linux / macOS)
+```sh
+python -m pip install -r requirements.txt
+python gui.py
 ```
 
-Then start the program with the launcher scripts:
+For the interactive shell, use `python main.py`. On Windows, `setup.bat` creates a virtual environment and installs the dependencies. Launch with `gui.bat` or `cli.bat`. The corresponding shell scripts are `setup.sh`, `gui.sh` and `cli.sh`.
 
-```
-cli.bat          (Windows)  ./cli.sh   (elsewhere)  -> terminal
-gui.bat          (Windows)  ./gui.sh   (elsewhere)  -> GUI
-```
+## Circuit models
 
-A conda environment works too (`conda create -n ImpedanceSimulation
-python numpy scipy matplotlib pyyaml`); invoke `python main.py` /
-`python gui.py` with that environment active.
+- The classic circuit is `Rs + (Rct || Qg) + (Rrec || Qmu)`.
+- The extended circuit is `W + Rs + (Qg || (Rct + (Qmu || (Rrec + (Rc || Qc)))))`.
+
+`+` denotes a series connection and `||` denotes a parallel connection. The [extended template](src/circuit/extended.ckt) and predefined extended model use the same finite diffusion element. The [classic template](src/circuit/classic.ckt) and extended template have 7 and 12 free parameters, respectively, when all parameters vary. Both templates omit the series inductor by default. Use the **Ls (L)** button in either circuit editor to add an inductor in series for analyses that include it. Its inductance is in henries.
+
+## Impedance elements
+
+The angular frequency is `ω = 2πf`, with positive frequency `f` in hertz.
+
+| Element | Code | Impedance |
+| --- | --- | --- |
+| Resistor | R | `R` |
+| Capacitor | C | `1/(jωC)` |
+| Inductor | L | `jωL` |
+| Constant phase element | Q | `1/(Q(jω)^n)` |
+| Finite diffusion | W | `RD tanh(u)/u`, where `u = √(jω τD)` and `RD = σ √(2 τD)` |
+| Semi-infinite diffusion | WS | `σ(1−j)/√ω` |
+| Finite diffusion with Y0 and B | WF | `tanh(B√(jω))/(Y0√(jω))` |
+
+For `W`, the units of `sigma` and `tau_D` are Ω·s^(−1/2) and s, respectively. The low-frequency resistance approaches `RD`. The high-frequency response approaches that of `WS`. The equivalent `WF` parameters are `B = √τD` and `Y0 = 1/(σ√2)` for positive σ.
+
+**Compatibility.** If a saved circuit used `W` for semi-infinite diffusion, select `WS` for that element to preserve its frequency response. Check the parameter names and bounds before fitting.
+
+## Spectrum files
+
+Load one spectrum per text file. Each row contains frequency in Hz, Re(Z) in Ω and signed Im(Z) in Ω, separated by spaces, tabs or commas. Two optional columns for magnitude and phase are ignored. For the study CSV files, see the [single-spectrum export example](SUBMISSION_README.md#export-one-spectrum).
 
 ## CLI usage
 
-Without arguments the CLI starts an **interactive shell** that stays
-resident and waits for commands — like a small program of its own:
+Run `python main.py` to start the interactive shell.
 
 ```
 $ python main.py
-impedance> load "dataset/sample.txt"     # load data (wildcards ok)
+impedance> load "A1_analysis.txt"     # load data (wildcards ok)
 impedance> circuit classic               # load a circuit (.ckt or bare name)
 impedance> params                        # show the parameter table
 impedance> param Rs_R 30                 # set an initial value
@@ -84,19 +73,19 @@ impedance> help                          # list all commands
 impedance> exit
 ```
 
-Other shell commands: `list` / `use` / `drop` manage several loaded data
+Additional commands include `list` / `use` / `drop` manage several loaded data
 sets, `draw` prints the ASCII circuit diagram, `bounds` / `free`,
 `weight`, `method`, `maxfev`, `apply` (fitted values -> initial values),
 `result`, `residuals`, `status`.
 
-With arguments the CLI runs one-shot and exits:
+Supply command-line arguments to perform one operation and exit.
 
 ```
 # fit the classic model to a data file, show plots
-python main.py --file data.txt --plot
+python main.py --file A1_analysis.txt --plot
 
 # fit a custom circuit template, override/fix parameters, save everything
-python main.py --file data.txt --circuit classic \
+python main.py --file A1_analysis.txt --circuit classic \
     --param Rs_R=30 --param Rct_R=350 --fix Rs_R \
     --weight modulus --weight-base data --method trf \
     --save-plot fit.png --export fit_curve.txt \
@@ -111,79 +100,27 @@ python main.py --model classic --simulate --fmin 1e-1 --fmax 1e6 \
 ```
 
 `--circuit` accepts a path or a bare name resolved in `src/circuit/`.
-Data files have 3 (`freq Re(Z) Im(Z)`) or 5 columns (extra `|Z| phase`
-ignored); header lines are skipped.
-
-The predefined `extended` model and `src/circuit/extended.ckt` both implement
-the same topology:
-`W + Rs + (Qg || (Rct + (Qmu || (Rrec + (Rgb || Qgb)))))`.
 
 ## GUI usage
 
-```
-python gui.py       (or gui.bat / gui.sh)
-```
+Run `python gui.py` or use the GUI launcher. The sidebar holds the data pool, circuit editors, fit settings and export controls. Drag a frequency interval on the Bode plot to run a regional pre-fit. Use the plot controls to inspect residuals and export either a YAML fit result or a text file of the fitted curve.
 
-Features: the plot is the main window body; a left sidebar holds everything
-else — multi-file data pool, predefined models (classic / extended) or a
-custom circuit built in the text or graphical editor, fit settings (method,
-max iterations, weighting), and the action buttons (run fit / apply result
-to initial values / export result (YAML) or fit curve (txt) / residual plot
-/ circuit save / circuit load / region pre-fit / simulate). Fit results
-appear in a compact strip below the plot.
+Choose a predefined model to load its template into both editors. Editing the model switches the selection to **Custom circuit**. Switching tabs synchronizes the editors. **Load circuit** restores the saved layout when available. **Save circuit** writes a reusable `.ckt` file.
 
-**Circuit model** starts empty; choosing one of the predefined models loads
-its circuit (from `src/circuit/<model>.ckt`) into the circuit editors and
-shows it in the graphical editor.  Editing the circuit in an editor turns
-the model into "Custom circuit", so fitting always uses what you see; if
-you then pick another model or load a circuit file, you are first asked
-whether to save the modified circuit.
+In the text editor, type an expression such as `R1 + (R2 || Q1)`. Names start with `R`, `C`, `L`, `Q`, `W`, `WS` or `WF`. The editor keeps the last valid circuit while a syntax error is highlighted.
 
-**Load circuit** opens a `.ckt` file directly into the graphical editor
-(restoring the saved canvas layout when present, otherwise auto-placed and
-auto-wired), mirrors it into the text editor and raises the graphical tab,
-so the circuit is immediately visible. Circuits saved from the graphical
-editor keep the canvas layout. Drag a frequency range on the Bode plot for
-a region pre-fit with small preset circuits.
-
-The **text and graphical circuit editors stay in sync**: switching between
-their tabs copies the circuit over (text -> graphical is auto-placed and
-auto-wired; graphical -> text goes through the netlist reduction), so you
-can sketch in one editor and refine in the other.
-
-The text editor is a plain editable text field holding the circuit
-expression (e.g. `R1 + (R2 || Q1)`); element types are inferred from the
-name prefix (`R`, `C`, `L`, `Q`, `W`, `WF`).  It is parsed live on every
-keystroke — a syntax error turns the text red and keeps the last valid
-circuit — and the toolbar buttons just insert snippets at the cursor.
-
-Graphical editor interactions:
-
-- **wire**: click a red terminal dot, then click the second terminal
-  (a dashed preview follows the cursor; `Esc` cancels);
-- **move**: drag an element body or a port ring;
-- **pan**: drag an empty canvas area to move the whole view;
-- **zoom**: mouse wheel zooms around the cursor position;
-- **rename**: double-click an element or port;
-- **delete**: click an element, port or wire to select it, then
-  "Delete selected".
-
-Use **Save circuit** / **Load circuit** (at the bottom of the sidebar) to
-store the custom circuit as a `.ckt` file; the default location is
-`src/circuit/`.  A circuit that cannot be reduced to a series/parallel
-structure between exactly two ports (e.g. unwired elements, bridge
-circuits) is rejected with an explanatory message.
+In the graphical editor, click two red terminals to connect them. Press Escape to cancel a wire. Drag an element or port to move it, drag empty space to pan, and use the wheel to zoom. Double-click an element or port to rename it. Select a component or wire and choose **Delete selected** to remove it. The circuit must reduce to a series-parallel network between two ports.
 
 ## Circuit template files (.ckt)
 
 Human-editable YAML-subset files. A circuit file contains only the reusable
-circuit — never measurement data or fit results:
+circuit. The following example defines a classic model.
 
 ```yaml
 name: classic
 description: "Rs + (Rct || Qg) + (Rrec || Qmu)"
 
-elements:            # name -> type code: R, C, L, Q (CPE), W, WF
+elements:            # name -> type code: R, C, L, Q (CPE), W, WS, WF
   Rs: R
   Rct: R
   Qg: Q
@@ -204,73 +141,22 @@ Fit results are written to separate human-readable YAML files
 settings, parameter values with 1-sigma uncertainties, and goodness-of-fit
 metrics.
 
-## Element impedance formulas
+## Weighting and uncertainty
 
-| Element | Code | Impedance |
-|---|---|---|
-| Resistor | R  | `R` |
-| Capacitor | C | `1/(jωC)` |
-| Inductor | L | `jωL` |
-| CPE | Q | `1/(Q(jω)^n)` |
-| Warburg (semi-infinite) | W | `σ(1-j)/√ω` |
-| Warburg (finite, open) | WF | `tanh(B√(jω))/(Y0√(jω))` |
+The least-squares objective is `Σ w |Z_exp − Z_calc|²`. The residuals of both components are scaled by `√w`.
 
-with angular frequency `ω = 2πf`. Frequencies must be strictly positive
-(the legacy code added a small epsilon inside square roots instead, which
-distorts the low-frequency response).
+| Setting | Weight |
+| --- | --- |
+| `unit` | 1 |
+| `proportional` | 1/\|Z\| |
+| `modulus` (default) | 1/\|Z\|² |
 
-## Weighting schemes
-
-The residual at each frequency is split into real/imag parts and scaled by
-`sqrt(w)`, minimizing `Σ w·|Z_exp − Z_calc|²`:
-
-- `unit`: w = 1
-- `proportional`: w = 1/|Z|
-- `modulus`: w = 1/|Z|² (default; the classic modulus weighting)
-
-The base `|Z|` is taken from the measured data (default) or re-evaluated
-from the current model (`--weight-base model`).
-
-Reported SSR/RMSE/relative-RMSE are always **unweighted** so results stay
-comparable across weighting schemes (the legacy tool labelled the
-unweighted sum "WSSR"; the weighted sum is reported separately as WSSR).
-
-Parameter uncertainties use the covariance estimate of
-`scipy.optimize.curve_fit` (SVD of the Jacobian, scaled by
-`s_sq = SSR_w/dof`, `dof = 2N − n_free`). The legacy code inverted `JᵀJ`
-directly, which is numerically singular for typical EIS parameter scalings
-(C ~ 1e-8 next to R ~ 1e3); the SVD form is robust and reproduces the
-reference uncertainties of `dataset/res.txt`.
+The default weight base is the input spectrum. Use `--weight-base model` to evaluate the weights from the current model. SSR, RMSE and relative RMSE use unweighted residuals. WSSR reports the weighted sum of squares. Local parameter standard errors use the Jacobian and the weighted residual variance with `2N − n_free` degrees of freedom.
 
 ## Tests
 
-```
+```sh
 python -m unittest discover -s tests -v
 ```
 
-Covers element formulas, circuit tree evaluation, the .ckt file format
-(round trip, precedence, error handling), the ASCII renderer, data loading,
-fitting (fixed parameters, metrics), the YAML result file, and a regression
-test that reproduces `dataset/res.txt` from `dataset/4 13'43 1.3D(1).txt`.
-
-## Notes on the legacy version
-
-The original single-file program is kept in `old/` for reference. Known
-issues fixed by the refactor:
-
-- `inv(JᵀJ)` covariance was numerically unstable (see above).
-- The metric labelled "weighted SSR" was actually unweighted.
-- Circuit nodes kept elements and sub-circuits in two separate lists, so
-  connections could silently go out of sync; the new tree stores ordered
-  children with exactly `n−1` validated connections.
-- Warburg square roots contained a `+1e-12` epsilon; frequencies are now
-  required to be positive instead.
-- The "Special" weighting option silently fell back to unit weighting;
-  removed.
-- Quick-fit presets allowed negative resistances; all lower bounds are
-  now 0.
-- The graphical netlist reduction could series-collapse a degree-2 *port*
-  node, folding the external terminal into the middle of a series chain
-  and producing a wrong topology depending on (hash-randomized) set
-  iteration order; port nodes are now protected.
-- The plotting phase axis and Nyquist/Bode behaviour are unchanged.
+The suite checks element impedances, circuit evaluation, file formats, fitting and consistency between the finite diffusion template and the predefined model. Tests that require the optional local regression dataset are skipped when those files are absent.

@@ -28,6 +28,8 @@ from core import (FitConfig, WeightSpec, circuit_to_expression, fit_impedance,
                   render_circuit, resolve_circuit_path, save_fit_curve,
                   write_result_file)
 
+from .parameter_names import resolve_parameter_name
+
 WEIGHT_KINDS = ("unit", "proportional", "modulus")
 WEIGHT_BASES = ("data", "model")
 METHODS = ("trf", "dogbox", "lm")
@@ -214,6 +216,7 @@ class ImpedanceShell(cmd.Cmd):
     def _param_entry(self, name):
         if not self._need_circuit():
             return None
+        name = resolve_parameter_name(name, self.param_state)
         if name not in self.param_state:
             self._error(f"unknown parameter '{name}' "
                         f"(available: {', '.join(self.param_names)})")

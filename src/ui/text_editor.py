@@ -6,7 +6,7 @@ The circuit expression is edited directly as text, e.g.::
 
 ``+`` connects in series, ``||`` (or ``|``) in parallel (binds tighter),
 parentheses group sub-circuits.  Element types are inferred from the name
-prefix: R, C, L, Q, W or WF.  The text is re-parsed on every change: a
+prefix: R, C, L, Q, W, WF or WS.  The text is re-parsed on every change: a
 valid expression replaces the circuit and refreshes the parameter table,
 while a syntax error turns the text red and keeps the last valid circuit.
 The toolbar buttons simply insert snippets at the cursor position.
@@ -26,14 +26,16 @@ from .param_table import ParamTable, ParamState
 ELEMENT_BUTTONS = [
     ("R", ElementType.RESISTOR),
     ("C", ElementType.CAPACITOR),
-    ("L", ElementType.INDUCTOR),
+    ("Ls (L)", ElementType.INDUCTOR),
     ("Q", ElementType.CPE),
-    ("W", ElementType.WARBURG),
-    ("WF", ElementType.WARBURG_FINITE),
+    ("W (finite)", ElementType.WARBURG),
+    ("Ws (semi-inf)", ElementType.WARBURG_SEMI_INFINITE),
+    ("WF (Y0,B)", ElementType.WARBURG_FINITE),
 ]
 
 HINT = ("Type the circuit, e.g. R1 + (R2 || Q1):  '+' series, '||' "
-        "parallel; names start with R, C, L, Q, W or WF.")
+        "parallel; names start with R, C, L, Q, W, WF or WS. "
+        "W uses sigma/tau_D; WS is semi-infinite; WF uses Y0/B.")
 
 _NAME_CHARS = re.compile(r"[A-Za-z_][\w.]*")
 
@@ -56,23 +58,34 @@ class CircuitTextEditor(tk.Frame):
         toolbar = ttk.Frame(self)
         toolbar.pack(fill=tk.X, padx=5, pady=2)
 
-        ttk.Label(toolbar, text="Insert:").pack(side=tk.LEFT, padx=2)
+        element_row = ttk.Frame(toolbar)
+        element_row.pack(fill=tk.X)
+        diffusion_row = ttk.Frame(toolbar)
+        diffusion_row.pack(fill=tk.X, pady=(2, 0))
+        operator_row = ttk.Frame(toolbar)
+        operator_row.pack(fill=tk.X, pady=(2, 0))
+
+        ttk.Label(element_row, text="Insert:").pack(side=tk.LEFT, padx=2)
+        ttk.Label(diffusion_row, text="Diffusion:").pack(side=tk.LEFT, padx=2)
         for label, elem_type in ELEMENT_BUTTONS:
-            ttk.Button(toolbar, text=label, width=3,
+            row = (diffusion_row if elem_type in (
+                ElementType.WARBURG, ElementType.WARBURG_SEMI_INFINITE,
+                ElementType.WARBURG_FINITE) else element_row)
+            ttk.Button(row, text=label, width=max(3, len(label)),
                        command=lambda t=elem_type: self.add_element(t)
                        ).pack(side=tk.LEFT, padx=1)
 
-        ttk.Button(toolbar, text="Series (+)",
+        ttk.Button(operator_row, text="Series (+)",
                    command=lambda: self.set_pending(Connection.SERIES)
                    ).pack(side=tk.LEFT, padx=(8, 2))
-        ttk.Button(toolbar, text="Parallel (||)",
+        ttk.Button(operator_row, text="Parallel (||)",
                    command=lambda: self.set_pending(Connection.PARALLEL)
                    ).pack(side=tk.LEFT, padx=2)
-        ttk.Button(toolbar, text=" ( ", width=3,
+        ttk.Button(operator_row, text=" ( ", width=3,
                    command=self.start_group).pack(side=tk.LEFT, padx=(8, 1))
-        ttk.Button(toolbar, text=" ) ", width=3,
+        ttk.Button(operator_row, text=" ) ", width=3,
                    command=self.end_group).pack(side=tk.LEFT, padx=1)
-        ttk.Button(toolbar, text="Clear",
+        ttk.Button(operator_row, text="Clear",
                    command=self.clear_circuit).pack(side=tk.LEFT, padx=(8, 2))
 
         self.display = tk.Text(self, height=4, wrap=tk.WORD, undo=True,
@@ -119,7 +132,8 @@ class CircuitTextEditor(tk.Frame):
         self._reparse()  # do not wait for the <<Modified>> event
 
     def add_element(self, elem_type: ElementType):
-        self._insert(self._unique_name(elem_type.value), is_name=True)
+        base = "Ls" if elem_type == ElementType.INDUCTOR else elem_type.value
+        self._insert(self._unique_name(base), is_name=True)
 
     def set_pending(self, conn: Connection):
         self._insert(" + " if conn == Connection.SERIES else " || ")

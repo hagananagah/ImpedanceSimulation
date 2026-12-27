@@ -11,7 +11,7 @@ File format (YAML; ``#`` starts a comment)::
     name: classic
     description: Rs + (Rct || Qg) + (Rrec || Qmu)
 
-    elements:            # element name -> type code (R, C, L, Q, W, WF)
+    elements:            # element name -> type code (R, C, L, Q, W, WF, WS)
       Rs: R
       Rct: R
       Qg: Q
@@ -205,12 +205,12 @@ def parse_circuit_expression(expr: str,
 
 
 #: Type-code prefixes accepted by :func:`infer_element_type`, longest first
-#: so that "WF1" is a finite Warburg and not a semi-infinite one.
-_TYPE_PREFIXES = ("WF", "R", "C", "L", "Q", "W")
+#: so that "WS1" and "WF1" are not mistaken for the canonical finite W.
+_TYPE_PREFIXES = ("WS", "WF", "R", "C", "L", "Q", "W")
 
 
 def infer_element_type(name: str) -> ElementType:
-    """Infer an element's type from its name prefix (R, C, L, Q, W or WF).
+    """Infer an element's type from its prefix (R, C, L, Q, W, WF or WS).
 
     Raises CircuitFileError for names that start with anything else.
     """
@@ -219,7 +219,7 @@ def infer_element_type(name: str) -> ElementType:
             return ElementType(code)
     raise CircuitFileError(
         f"Cannot infer the element type of '{name}': element names must "
-        f"start with a type letter (R, C, L, Q, W or WF).")
+        f"start with a type letter (R, C, L, Q, W, WF or WS).")
 
 
 def parse_expression_inferred(expr: str) -> CircuitNode:
@@ -300,7 +300,7 @@ def save_circuit_file(path, node: CircuitNode, param_state: ParamState = None,
     lines = [
         "# Impedance circuit template (format version "
         f"{CIRCUIT_FILE_VERSION})",
-        "# elements: name -> type code (R, C, L, Q, W, WF)",
+        "# elements: name -> type code (R, C, L, Q, W, WF, WS)",
         "# circuit:  '+' series, '||' parallel (binds tighter), "
         "'(...)' groups",
         "# parameters: '<element>_<param>' -> value/lower/upper/fixed "
@@ -436,3 +436,4 @@ def resolve_circuit_path(name_or_path) -> Path:
     raise FileNotFoundError(
         f"Circuit file '{name_or_path}' not found (also tried "
         f"'{candidate}').")
+

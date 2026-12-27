@@ -31,10 +31,11 @@ from .param_table import ParamTable, ParamState
 ELEMENT_BUTTONS = [
     ("R", ElementType.RESISTOR),
     ("C", ElementType.CAPACITOR),
-    ("L", ElementType.INDUCTOR),
+    ("Ls (L)", ElementType.INDUCTOR),
     ("Q", ElementType.CPE),
-    ("W", ElementType.WARBURG),
-    ("WF", ElementType.WARBURG_FINITE),
+    ("W (finite)", ElementType.WARBURG),
+    ("Ws (semi-inf)", ElementType.WARBURG_SEMI_INFINITE),
+    ("WF (Y0,B)", ElementType.WARBURG_FINITE),
 ]
 
 CLICK_HALO = 9      # px search radius when looking for a terminal
@@ -258,12 +259,12 @@ class GraphicalCircuitEditor(tk.Frame):
         self.columnconfigure(0, weight=0)  # library: fixed
         self.columnconfigure(1, weight=1)  # canvas: flexible
 
-        lib_frame = ttk.LabelFrame(self, text="Library", width=sc(64))
+        lib_frame = ttk.LabelFrame(self, text="Library", width=sc(124))
         lib_frame.grid(row=0, column=0, sticky="ns", padx=3, pady=3)
         lib_frame.pack_propagate(False)
 
         for label, elem_type in ELEMENT_BUTTONS:
-            tk.Button(lib_frame, text=label, width=3,
+            tk.Button(lib_frame, text=label, width=max(3, len(label)),
                       command=lambda t=elem_type: self.add_element(t)
                       ).pack(pady=2)
         ttk.Label(lib_frame, text="Port:").pack(pady=(10, 2))
@@ -302,7 +303,7 @@ class GraphicalCircuitEditor(tk.Frame):
 
     # ------------------------------------------------------------------ editing
     def add_element(self, elem_type: ElementType):
-        base = elem_type.value
+        base = "Ls" if elem_type == ElementType.INDUCTOR else elem_type.value
         count = 1
         while f"{base}{count}" in self.elements:
             count += 1
